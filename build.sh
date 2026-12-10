@@ -24,6 +24,7 @@ if [[ ! -f /.dockerenv && ! -f /run/.containerenv && "${IN_IMAGE_BUILDER:-0}" !=
     exec docker run --rm -t \
         --platform linux/arm64 \
         --cap-add SYS_ADMIN \
+        --security-opt apparmor=unconfined \
         -e IN_IMAGE_BUILDER=1 \
         -v "$PROJECT_DIR:/work" \
         -w /work \
@@ -129,9 +130,7 @@ cleanup_mounts() {
 trap cleanup_mounts EXIT
 
 echo "==> Preparing Fedora $FEDORA_RELEASE ARM64 rootfs"
-mkdir -p "$ROOTFS"/{proc,sys,dev,run,etc,var/lib/rpm,var/cache/dnf}
-
-# touch "$ROOTFS/etc"/{passwd,group,shadow,gshadow}
+mkdir -p "$ROOTFS"/{proc,sys,dev,run}
 
 mount -t proc proc "$ROOTFS/proc"
 mount --rbind /sys "$ROOTFS/sys"
