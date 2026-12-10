@@ -12,5 +12,3 @@
 *.log
 *.swp
 *~
-
-.build/

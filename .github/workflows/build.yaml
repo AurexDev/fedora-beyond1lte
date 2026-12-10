@@ -25,16 +25,11 @@ jobs:
           chmod +x build.sh
           JOBS=4 ./build.sh
 
-      - name: Upload kernel
+      - name: Upload EFI system partition
         uses: actions/upload-artifact@v4
         with:
-          name: kernel
-          path: |
-            rootfs/boot/vmlinuz
-            rootfs/boot/config-*
-            rootfs/boot/System.map-*
-            rootfs/boot/s10-wifi.config
-            rootfs/boot/dtbs/
+          name: esp
+          path: out/esp.fat
           if-no-files-found: error
           retention-days: 14
 
@@ -46,10 +41,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload U-Boot
+      - name: Upload complete GPT disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: fedora-disk-image
+          path: out/fedora-aarch64-4kn.img
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload self-built U-Boot
         uses: actions/upload-artifact@v4
         with:
           name: u-boot
-          path: out/u-boot.img
+          path: |
+            out/u-boot.img
+            out/u-boot.bin
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: |
+            out/Image
+            out/kernel.tar.gz
           if-no-files-found: error
           retention-days: 14
