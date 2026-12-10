@@ -544,6 +544,7 @@ EOF_FSTAB
         exit 1
     fi
 
+    mkdir -p "$esp/EFI/BOOT"
     sed \
         -e "s/@BOOT_FS_UUID@/$boot_fs_uuid/g" \
         -e "s/@ROOT_FS_UUID@/$root_fs_uuid/g" \
@@ -561,20 +562,9 @@ EOF_FSTAB
     fi
 
     echo "==> Populating ESP image"
-    while IFS= read -r -d '' entry; do
-        local relative="${entry#"$esp"/}"
-        if [[ -d "$entry" ]]; then
-            mmd -i "$esp_image" "::/$relative" 2>/dev/null || true
-        else
-            local parent
-            parent="$(dirname -- "$relative")"
-            if [[ "$parent" != . ]]; then
-                mmd -i "$esp_image" "::/$parent" 2>/dev/null || true
-            fi
-            mcopy -o -i "$esp_image" "$entry" "::/$relative"
-        fi
-    done < <(find "$esp" -mindepth 1 -print0)
-
+    mmd -i "$esp_image" ::/EFI 2>/dev/null || true
+    mmd -i "$esp_image" ::/EFI/BOOT 2>/dev/null || true
+    mcopy -s -o -i "$esp_image" "$esp"/* ::/
     echo "==> Creating Btrfs root filesystem image"
     truncate -s "$root_bytes" "$root_image"
     mkfs.btrfs -f \

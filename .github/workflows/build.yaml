@@ -17,54 +17,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache || true
+          docker system prune -af || true
+          df -h
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Build Fedora image
+        env:
+          JOBS: "4"
+          ROOT_SIZE: "6G"
+          CLEAN_BUILD_CACHE: "1"
         run: |
           chmod +x build.sh
-          JOBS=4 ./build.sh
+          ./build.sh all
 
-      - name: Upload EFI system partition
+      - name: Pack artifacts into compressed tar
+        run: |
+          tar -I 'zstd -3 -T0' -cf out/fedora-beyond1lte-artifacts.tar.zst -C out \
+            fedora-aarch64-4kn.img \
+            esp.fat \
+            rootfs.btrfs \
+            u-boot.img \
+            u-boot.bin \
+            Image \
+            kernel.tar.gz
+          rm -f out/fedora-aarch64-4kn.img out/esp.fat out/rootfs.btrfs
+          ls -lh out/
+          df -h
+
+      - name: Upload compressed build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: esp
-          path: out/esp.fat
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload root filesystem
-        uses: actions/upload-artifact@v4
-        with:
-          name: rootfs
-          path: out/rootfs.btrfs
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload complete GPT disk image
-        uses: actions/upload-artifact@v4
-        with:
-          name: fedora-disk-image
-          path: out/fedora-aarch64-4kn.img
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload self-built U-Boot
-        uses: actions/upload-artifact@v4
-        with:
-          name: u-boot
-          path: |
-            out/u-boot.img
-            out/u-boot.bin
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload kernel
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel
-          path: |
-            out/Image
-            out/kernel.tar.gz
+          name: fedora-beyond1lte-artifacts
+          path: out/fedora-beyond1lte-artifacts.tar.zst
           if-no-files-found: error
           retention-days: 14
