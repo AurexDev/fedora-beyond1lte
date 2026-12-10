@@ -30,7 +30,7 @@ jobs:
       - name: Build Fedora image
         env:
           JOBS: "4"
-          ROOT_SIZE: "6G"
+          ROOT_SIZE: "6656M"
           CLEAN_BUILD_CACHE: "1"
         run: |
           chmod +x build.sh
