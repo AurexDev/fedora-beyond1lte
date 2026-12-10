@@ -73,6 +73,7 @@ UBOOT_REPO="https://github.com/tannerbruhn/u-boot.git"
 UBOOT_BRANCH="main"
 UBOOT_SOURCE="$BUILD/u-boot-source"
 UBOOT_OUTPUT="$BUILD/u-boot-output"
+UBOOT_PATCH_DIR="$PROJECT_DIR/patches/u-boot"
 
 mkdir -p "$OUT" "$BUILD"
 
@@ -98,6 +99,35 @@ clone_or_update() {
         git -C "$destination" fetch --depth=1 origin "$branch"
         git -C "$destination" reset --hard FETCH_HEAD
     fi
+}
+
+apply_patch_series() {
+    local source="$1"
+    local patch_dir="$2"
+    local patch
+    local -a patches
+
+    shopt -s nullglob
+    patches=("$patch_dir"/*.patch)
+    shopt -u nullglob
+
+    if ((${#patches[@]} == 0)); then
+        echo "No patches found in $patch_dir" >&2
+        exit 1
+    fi
+
+    for patch in "${patches[@]}"; do
+        if git -C "$source" apply --reverse --check "$patch" >/dev/null 2>&1; then
+            echo "==> U-Boot patch already applied: $(basename "$patch")"
+        elif git -C "$source" apply --check "$patch"; then
+            echo "==> Applying U-Boot patch: $(basename "$patch")"
+            git -C "$source" apply "$patch"
+        else
+            echo "Cannot apply U-Boot patch: $patch" >&2
+            echo "The U-Boot source may have changed; inspect the patch before continuing." >&2
+            exit 1
+        fi
+    done
 }
 
 build_kernel() {
@@ -242,6 +272,7 @@ build_uboot() {
 
     echo "==> Fetching U-Boot source from $UBOOT_REPO ($UBOOT_BRANCH)"
     clone_or_update "$UBOOT_REPO" "$UBOOT_BRANCH" "$UBOOT_SOURCE"
+    apply_patch_series "$UBOOT_SOURCE" "$UBOOT_PATCH_DIR"
 
     rm -f "$OUT/u-boot.bin" "$OUT/u-boot.img"
     mkdir -p "$UBOOT_OUTPUT"

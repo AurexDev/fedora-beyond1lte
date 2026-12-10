@@ -1,0 +1,27 @@
+From b93d0d3f1986 Mon Sep 17 00:00:00 2001
+From: Quentin Schulz <quentin.schulz@cherry.de>
+Date: Fri, 04 Dec 2026 19:52:58 +0100
+Subject: [PATCH 1/2] lib: aes: remove unneeded OpenSSL engine header file include
+
+Nothing in this file makes use of OpenSSL engines, so this header is
+unnecessary and confusing.
+
+No intended change in behavior.
+
+---
+ lib/aes/aes-encrypt.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/lib/aes/aes-encrypt.c b/lib/aes/aes-encrypt.c
+index def33a3b3248..1d3a74fd16d2 100644
+--- a/lib/aes/aes-encrypt.c
++++ b/lib/aes/aes-encrypt.c
+@@ -15,6 +15,5 @@
+ #include <openssl/err.h>
+ #include <openssl/ssl.h>
+ #include <openssl/evp.h>
+-#include <openssl/engine.h>
+ #include <uboot_aes.h>
+ #if OPENSSL_VERSION_NUMBER >= 0x10000000L
+-- 
+2.56.1
