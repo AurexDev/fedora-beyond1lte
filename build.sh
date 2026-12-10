@@ -414,6 +414,9 @@ if [[ ! -f "$KERNEL_OUTPUT/.config" ]] ||
         --enable NETFILTER_XT_MATCH_ADDRTYPE \
         --enable NETFILTER_XT_TARGET_MASQUERADE \
         --enable BINFMT_MISC \
+        --enable FHANDLE \
+        --enable FANOTIFY \
+        --enable AUTOFS_FS \
         --set-str LOCALVERSION "" \
         --disable LOCALVERSION_AUTO
 
