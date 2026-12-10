@@ -35,6 +35,7 @@ jobs:
         run: |
           chmod +x build.sh
           ./build.sh all
+          sudo chown -R "$(id -u):$(id -g)" out .build rootfs esp .cache logs 2>/dev/null || sudo chown -R "$(id -u):$(id -g)" .
 
       - name: Pack artifacts into compressed tar
         run: |
