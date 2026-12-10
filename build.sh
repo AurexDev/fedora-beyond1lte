@@ -140,6 +140,9 @@ mount --make-rslave "$ROOTFS/dev"
 mount --rbind /run "$ROOTFS/run"
 mount --make-rslave "$ROOTFS/run"
 
+mkdir -p "$ROOTFS/etc"
+touch "$ROOTFS/etc"/{passwd,group,shadow,gshadow}
+
 echo "==> Installing ${#ROOT_PACKAGES[@]} rootfs packages with DNF5"
 dnf5 -y "${DNF_COMMON_ARGS[@]}" \
     --installroot="$ROOTFS" \
@@ -236,8 +239,23 @@ else
     mv "$RELEASE_JSON.tmp" "$RELEASE_JSON"
 fi
 
-if [[ ! -f "$KERNEL_ARCHIVE" ]]; then
-    echo "No cached kernel release archive available" >&2
+
+RELEASE_JSON="$BUILD/github-release.json"
+
+if curl -fsSL --retry 3 \
+    -H 'Accept: application/vnd.github+json' \
+    -H 'X-GitHub-Api-Version: 2022-11-28' \
+    -H 'User-Agent: fedora-beyond1lte-image-builder' \
+    "https://api.github.com/repos/tannerbruhn/exynos-9820-mainline-linux/releases/latest" \
+    -o "$RELEASE_JSON.tmp"; then
+
+    mv "$RELEASE_JSON.tmp" "$RELEASE_JSON"
+elif [[ -f "$RELEASE_JSON" ]]; then
+    rm -f "$RELEASE_JSON.tmp"
+    echo "==> GitHub unavailable; using cached release metadata"
+else
+    rm -f "$RELEASE_JSON.tmp"
+    echo "GitHub unavailable and no cached release metadata is available" >&2
     exit 1
 fi
 
@@ -267,6 +285,7 @@ fi
 if [[ ! -f "$KERNEL_ARCHIVE" ]] ||
    ! printf '%s  %s\n' "${ASSET_DIGEST#sha256:}" "$KERNEL_ARCHIVE" |
        sha256sum -c --status; then
+
     echo "==> Downloading $ASSET_NAME"
 
     curl -fL --retry 3 "$ASSET_URL" -o "$KERNEL_ARCHIVE.tmp"
