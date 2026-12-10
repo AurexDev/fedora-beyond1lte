@@ -52,3 +52,18 @@ polkit
 accountsservice
 openssh-server
 sudo
+
+# Web browser (mobile-first KDE browser or full desktop browser)
+angelfish
+firefox
+
+# Docker & container stack (Fedora 45 packages)
+moby-engine
+containerd
+fuse-overlayfs
+
+# Firewall & network utilities
+nftables
+iptables-nft
+openssh-clients
+curl

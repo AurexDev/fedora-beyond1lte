@@ -401,6 +401,19 @@ if [[ ! -f "$KERNEL_OUTPUT/.config" ]] ||
         --enable HFSPLUS_FS \
         --enable BTRFS_FS \
         --enable BLK_DEV_DM \
+        --enable OVERLAY_FS \
+        --enable BLK_CGROUP \
+        --enable CGROUP_BPF \
+        --enable BRIDGE \
+        --enable NF_TABLES \
+        --enable NF_TABLES_IPV4 \
+        --enable NF_TABLES_IPV6 \
+        --enable NFT_CT \
+        --enable NFT_NAT \
+        --enable NFT_MASQ \
+        --enable NETFILTER_XT_MATCH_ADDRTYPE \
+        --enable NETFILTER_XT_TARGET_MASQUERADE \
+        --enable BINFMT_MISC \
         --set-str LOCALVERSION "" \
         --disable LOCALVERSION_AUTO
 
