@@ -1,0 +1,13 @@
+[Unit]
+Description=Install Galaxy S10 Wi-Fi firmware
+Wants=systemd-udev-settle.service
+After=systemd-udev-settle.service
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/s10-firmware
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

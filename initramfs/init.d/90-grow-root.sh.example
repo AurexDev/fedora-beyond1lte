@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+ROOT_DEV="$1"
+
+case "$ROOT_DEV" in
+    *p[0-9]*)
+        DISK="${ROOT_DEV%p[0-9]*}"
+        PART="${ROOT_DEV##*p}"
+        ;;
+    *[0-9]*)
+        DISK="${ROOT_DEV%[0-9]*}"
+        PART="${ROOT_DEV##*[!0-9]}"
+        ;;
+    *)
+        echo "Cannot derive parent disk and partition number from $ROOT_DEV" >&2
+        exit 1
+        ;;
+esac
+
+growpart "$DISK" "$PART"
+resize2fs "$ROOT_DEV"

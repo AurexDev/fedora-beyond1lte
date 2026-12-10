@@ -1,0 +1,16 @@
+/out/
+/rootfs/
+/esp/
+
+/.build/
+/.cache/
+
+/logs/
+
+# Temporary files
+*.tmp
+*.log
+*.swp
+*~
+
+.build/

@@ -1,0 +1,54 @@
+# Fedora ARM64 target rootfs packages.
+bash
+coreutils
+dnf5
+systemd
+iproute
+iputils
+shadow-utils
+
+# Storage and kernel module management
+btrfs-progs
+kmod
+
+# Device management
+systemd-udev
+NetworkManager
+NetworkManager-wifi
+wpa_supplicant
+bluez
+ModemManager
+iio-sensor-proxy
+
+# Plasma Mobile
+plasma-mobile
+plasma-workspace
+plasma-lookandfeel-fedora-mobile
+plasma-keyboard
+plasma-nm
+plasma-pa
+plasma-systemsettings
+kwin-wayland
+plasma-login-manager
+qmlkonsole
+
+# Graphics
+mesa-dri-drivers
+mesa-vulkan-drivers
+mesa-libEGL
+mesa-libGL
+mesa-libgbm
+libdrm
+vulkan-loader
+
+# Audio
+pipewire
+pipewire-pulseaudio
+wireplumber
+alsa-utils
+
+# Desktop and system services
+polkit
+accountsservice
+openssh-server
+sudo

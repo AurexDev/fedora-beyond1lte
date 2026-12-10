@@ -1,0 +1,160 @@
+#!/usr/bin/bb/busybox ash
+
+set -eu
+
+export PATH=/usr/bin/bb:/usr/sbin:/usr/bin:/sbin:/bin
+
+BOOT_UUID=
+ROOT_UUID=
+USERDATA_DEV=
+ROOT_DEV=
+BOOT_DEV=
+
+panic() {
+    echo "fedora-initramfs: $*" >/dev/console
+    echo "fedora-initramfs: $*" >/dev/kmsg 2>/dev/null || true
+
+    while :; do
+        sleep 1
+    done
+}
+
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+        boot_uuid=*)
+            BOOT_UUID="${arg#*=}"
+            ;;
+        root_uuid=*)
+            ROOT_UUID="${arg#*=}"
+            ;;
+    esac
+done
+
+[ -n "$BOOT_UUID" ] || panic "Missing boot_uuid"
+[ -n "$ROOT_UUID" ] || panic "Missing root_uuid"
+
+mkdir -p /proc /sys /dev /run /sysroot
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+
+mkdir -p /dev/mapper
+mdev -s 2>/dev/null || true
+dmsetup mknodes 2>/dev/null || true
+
+echo "Waiting for userdata partition..."
+
+tries=0
+
+while [ "$tries" -lt 100 ]; do
+    USERDATA_DEV="$(
+        blkid -c /dev/null -t PARTLABEL=userdata -o device 2>/dev/null |
+            head -n 1 || true
+    )"
+
+    [ -b "$USERDATA_DEV" ] && break
+
+    tries=$((tries + 1))
+    sleep 0.1
+done
+
+[ -b "$USERDATA_DEV" ] || panic "userdata partition not found"
+
+SECTOR_SIZE="$(blockdev --getss "$USERDATA_DEV")"
+[ "$SECTOR_SIZE" = 4096 ] || panic "userdata must use 4096-byte sectors"
+
+echo "Found userdata: $USERDATA_DEV"
+
+echo "Mapping nested GPT..."
+
+kpartx -avs "$USERDATA_DEV" || panic "Could not map nested GPT"
+
+dmsetup mknodes 2>/dev/null || true
+mdev -s 2>/dev/null || true
+
+find_uuid() {
+    wanted="$1"
+    tries=0
+
+    while [ "$tries" -lt 100 ]; do
+        device="$(findfs "UUID=$wanted" 2>/dev/null || true)"
+
+        if [ -n "$device" ] && [ -b "$device" ]; then
+            printf '%s\n' "$device"
+            return 0
+        fi
+
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+
+    return 1
+}
+
+ROOT_DEV="$(find_uuid "$ROOT_UUID")" ||
+    panic "Could not find root filesystem UUID $ROOT_UUID"
+
+BOOT_DEV="$(find_uuid "$BOOT_UUID")" ||
+    panic "Could not find boot filesystem UUID $BOOT_UUID"
+
+echo "Root partition: $ROOT_DEV"
+echo "Boot partition: $BOOT_DEV"
+
+mount -t btrfs "$ROOT_DEV" /sysroot ||
+    panic "Could not mount Btrfs root"
+
+MARKER="/sysroot/etc/.root-expanded"
+
+if [ ! -e "$MARKER" ]; then
+    echo "First boot: expanding root partition"
+
+    umount /sysroot
+
+    kpartx -d "$USERDATA_DEV" ||
+        panic "Could not remove nested partition mappings"
+
+    sgdisk -e "$USERDATA_DEV" ||
+        panic "Could not relocate backup GPT"
+
+    growpart "$USERDATA_DEV" 2
+    rc=$?
+
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] ||
+        panic "Could not expand root partition (growpart: $rc)"
+
+    kpartx -avs "$USERDATA_DEV" ||
+        panic "Could not recreate nested partition mappings"
+
+    dmsetup mknodes 2>/dev/null || true
+    mdev -s 2>/dev/null || true
+
+    ROOT_DEV="$(find_uuid "$ROOT_UUID")" ||
+        panic "Root filesystem disappeared after partition resize"
+
+    BOOT_DEV="$(find_uuid "$BOOT_UUID")" ||
+        panic "Boot filesystem disappeared after partition resize"
+
+    mount -t btrfs "$ROOT_DEV" /sysroot ||
+        panic "Could not remount Btrfs root"
+
+    btrfs filesystem resize max /sysroot ||
+        panic "Could not expand Btrfs filesystem"
+
+    touch "$MARKER"
+    sync
+
+    echo "Root partition and filesystem expanded"
+fi
+
+mkdir -p /sysroot/boot/efi
+
+mount -t vfat -o umask=0077 "$BOOT_DEV" /sysroot/boot/efi ||
+    panic "Could not mount EFI partition"
+
+echo "Switching root"
+
+exec switch_root -c /dev/console /sysroot /sbin/init
+
+panic "switch_root failed"
