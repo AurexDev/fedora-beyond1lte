@@ -12,6 +12,8 @@ ROOT_DEV=
 BOOT_DEV=
 DIRECT=0
 NOEXPAND=0
+ROOT_RESIZE_SIZE=
+ROOT_RESIZE_PART=2
 
 panic() {
     printf 'fedora-initramfs: %s\n' "$*" >/dev/console
@@ -54,6 +56,12 @@ for arg in $(cat /proc/cmdline); do
             ;;
         noexpand=1)
             NOEXPAND=1
+            ;;
+        root_resize_size=*)
+            ROOT_RESIZE_SIZE="${arg#*=}"
+            ;;
+        root_resize_part=*)
+            ROOT_RESIZE_PART="${arg#*=}"
             ;;
     esac
 done
@@ -118,6 +126,274 @@ find_uuid() {
     return 1
 }
 
+
+resize_log() {
+    printf 'fedora-initramfs: %s\n' "$*" >/dev/console
+    printf 'fedora-initramfs: %s\n' "$*" >/dev/kmsg 2>/dev/null || true
+}
+
+resize_skip() {
+    resize_log "Root resize skipped: $*"
+
+    {
+        printf '# Managed by resize-root-partition\n'
+        printf 'requested_size=%s\n' "$ROOT_RESIZE_SIZE"
+        printf 'partition_number=%s\n' "$ROOT_RESIZE_PART"
+        printf 'status=skipped\n'
+        printf 'reason=%s\n' "$*"
+    } > "$STATE.tmp"
+
+    mv "$STATE.tmp" "$STATE"
+    touch "$MARKER"
+    sync
+}
+
+# Parse the size printed by btrfs inspect-internal min-dev-size.
+# Supports raw byte values and IEC-formatted values such as 8.00GiB.
+parse_btrfs_size() {
+    printf '%s\n' "$1" | awk '
+    {
+        for (i = 1; i <= NF; i++) {
+            token = $i
+
+            sub(/^[^0-9]*/, "", token)
+            sub(/[^A-Za-z0-9.].*$/, "", token)
+
+            if (token ~ /^[0-9]+([.][0-9]+)?([KMGTPE]i?B?)?$/) {
+                number = token
+                unit = token
+
+                sub(/[KMGTPE]i?B?$/, "", number)
+                sub(/^[0-9]+([.][0-9]+)?/, "", unit)
+
+                factor = 1
+
+                if (unit ~ /^K/) factor = 1024
+                else if (unit ~ /^M/) factor = 1048576
+                else if (unit ~ /^G/) factor = 1073741824
+                else if (unit ~ /^T/) factor = 1099511627776
+                else if (unit ~ /^P/) factor = 1125899906842624
+
+                printf "%.0f\n", number * factor
+                exit
+            }
+        }
+    }'
+}
+
+remap_root() {
+    kpartx -avs "$USERDATA_DEV" >/dev/console 2>&1 || true
+
+    dmsetup mknodes 2>/dev/null || true
+    mdev -s 2>/dev/null || true
+
+    ROOT_DEV="$(find_uuid "$ROOT_UUID")" ||
+        panic "Root filesystem disappeared after partition resize"
+
+    mount -t btrfs "$ROOT_DEV" /sysroot ||
+        panic "Could not remount Btrfs root"
+}
+
+set_root_partition_size() {
+    target_sectors="$1"
+
+    mkdir -p /run
+
+    # -N modifies only the selected partition. Its existing start,
+    # type, UUID, and name are preserved.
+    printf 'size=%s\n' "$target_sectors" |
+        sfdisk \
+            --backup \
+            --backup-file /run/root-gpt-backup \
+            --no-reread \
+            --no-tell-kernel \
+            "$USERDATA_DEV" \
+            -N "$ROOT_RESIZE_PART"
+}
+
+write_resize_state() {
+    {
+        printf '# Managed by resize-root-partition\n'
+        printf 'filesystem_bytes=%s\n' "$TARGET_BYTES"
+        printf 'partition_bytes=%s\n' "$TARGET_BYTES"
+        printf 'partition_number=%s\n' "$ROOT_RESIZE_PART"
+        printf 'status=applied\n'
+    } > "$STATE.tmp"
+
+    mv "$STATE.tmp" "$STATE"
+}
+
+apply_root_resize() {
+    [ -n "$ROOT_RESIZE_SIZE" ] || return 0
+
+    # This implementation targets the nested GPT layout used by
+    # the current image: root is partition 2 of userdata.
+    if [ "$DIRECT" = 1 ] || [ -z "$USERDATA_DEV" ]; then
+        resize_skip "custom resizing requires the nested userdata GPT layout"
+        return 0
+    fi
+
+    if [ "$ROOT_RESIZE_PART" != 2 ]; then
+        resize_skip "only root partition 2 is supported by this layout"
+        return 0
+    fi
+
+    CURRENT_BYTES="$(blockdev --getsize64 "$ROOT_DEV" 2>/dev/null)" || {
+        resize_skip "could not determine current root partition size"
+        return 0
+    }
+
+    SECTOR_SIZE="$(blockdev --getss "$USERDATA_DEV" 2>/dev/null)" || {
+        resize_skip "could not determine userdata sector size"
+        return 0
+    }
+
+    case "$SECTOR_SIZE" in
+        512|1024|2048|4096) ;;
+        *)
+            resize_skip "unsupported sector size: $SECTOR_SIZE"
+            return 0
+            ;;
+    esac
+
+    # Resolve percentages against the current root partition capacity.
+    case "$ROOT_RESIZE_SIZE" in
+        *%)
+            PERCENT="${ROOT_RESIZE_SIZE%?}"
+
+            case "$PERCENT" in
+                ''|*[!0-9]*)
+                    resize_skip "invalid percentage"
+                    return 0
+                    ;;
+            esac
+
+            if [ "$PERCENT" -lt 1 ] || [ "$PERCENT" -gt 100 ]; then
+                resize_skip "percentage must be between 1 and 100"
+                return 0
+            fi
+
+            TARGET_BYTES=$((CURRENT_BYTES / 100 * PERCENT))
+            ;;
+
+        *)
+            case "$ROOT_RESIZE_SIZE" in
+                ''|*[!0-9]*)
+                    resize_skip "invalid target size"
+                    return 0
+                    ;;
+            esac
+
+            TARGET_BYTES="$ROOT_RESIZE_SIZE"
+            ;;
+    esac
+
+    # GPT partition sizes must be whole sectors.
+    TARGET_SECTORS=$((TARGET_BYTES / SECTOR_SIZE))
+
+    if [ "$TARGET_SECTORS" -le 0 ]; then
+        resize_skip "requested partition size is too small"
+        return 0
+    fi
+
+    TARGET_BYTES=$((TARGET_SECTORS * SECTOR_SIZE))
+
+    resize_log "Current partition: $CURRENT_BYTES bytes"
+    resize_log "Requested size: $TARGET_BYTES bytes"
+
+    # Check the Btrfs shrink limit before touching either the filesystem
+    # or partition table.
+    if [ "$TARGET_BYTES" -lt "$CURRENT_BYTES" ]; then
+        min_output="$(btrfs inspect-internal min-dev-size /sysroot 2>&1)" || {
+            resize_skip "could not calculate Btrfs minimum size: $min_output"
+            return 0
+        }
+
+        MIN_BYTES="$(parse_btrfs_size "$min_output")"
+
+        case "$MIN_BYTES" in
+            ''|*[!0-9]*)
+                resize_skip "could not parse Btrfs minimum size: $min_output"
+                return 0
+                ;;
+        esac
+
+        
+        resize_log "Btrfs minimum: $MIN_BYTES bytes"
+
+        # Reject targets smaller than Btrfs' reported minimum device size.
+        if [ "$TARGET_BYTES" -lt "$MIN_BYTES" ]; then
+            resize_skip "requested size is below the safe Btrfs minimum"
+            return 0
+        fi
+    fi
+
+    # SHRINK:
+    # First shrink Btrfs, then shrink GPT.
+    if [ "$TARGET_BYTES" -lt "$CURRENT_BYTES" ]; then
+        if ! btrfs filesystem resize "$TARGET_BYTES" /sysroot; then
+            resize_skip "Btrfs refused the requested filesystem size"
+            return 0
+        fi
+
+        sync
+
+        must "Could not unmount Btrfs root" umount /sysroot
+
+        if ! kpartx -d "$USERDATA_DEV"; then
+            resize_skip "could not remove nested partition mappings"
+            remap_root
+            return 0
+        fi
+
+        if ! set_root_partition_size "$TARGET_SECTORS"; then
+            resize_skip "GPT partition update failed; Btrfs was already shrunk"
+            remap_root
+            return 0
+        fi
+
+        remap_root
+
+    # GROW:
+    # First enlarge GPT, then enlarge Btrfs.
+    elif [ "$TARGET_BYTES" -gt "$CURRENT_BYTES" ]; then
+        must "Could not unmount Btrfs root" umount /sysroot
+
+        if ! kpartx -d "$USERDATA_DEV"; then
+            resize_skip "could not remove nested partition mappings"
+            remap_root
+            return 0
+        fi
+
+        if ! set_root_partition_size "$TARGET_SECTORS"; then
+            resize_skip "GPT partition could not be enlarged"
+            remap_root
+            return 0
+        fi
+
+        remap_root
+
+        if ! btrfs filesystem resize "$TARGET_BYTES" /sysroot; then
+            resize_skip "Btrfs refused the requested filesystem size"
+            return 0
+        fi
+
+    # SAME PARTITION SIZE:
+    # The filesystem could still occupy less space than its partition.
+    else
+        if ! btrfs filesystem resize "$TARGET_BYTES" /sysroot; then
+            resize_skip "Btrfs refused the requested filesystem size"
+            return 0
+        fi
+    fi
+
+    touch "$MARKER"
+    write_resize_state
+    sync
+
+    resize_log "Root partition and Btrfs filesystem resized successfully."
+}
+
 ROOT_DEV="$(find_uuid "$ROOT_UUID")" ||
     panic "Could not find root filesystem UUID $ROOT_UUID"
 
@@ -129,9 +405,19 @@ echo "Boot partition: $BOOT_DEV"
 
 must "Could not mount Btrfs root" mount -t btrfs "$ROOT_DEV" /sysroot
 
-MARKER="/sysroot/etc/.root-expanded"
 
-if [ "$DIRECT" = 0 ] && [ "$NOEXPAND" = 0 ] && [ ! -e "$MARKER" ]; then
+MARKER="/sysroot/etc/.root-expanded"
+STATE="/sysroot/etc/root-resize.conf"
+
+if [ -n "$ROOT_RESIZE_SIZE" ]; then
+    # A custom resize request takes precedence over first-boot expansion.
+    apply_root_resize
+
+elif [ "$DIRECT" = 0 ] &&
+     [ "$NOEXPAND" = 0 ] &&
+     [ ! -e "$MARKER" ] &&
+     [ ! -e "$STATE" ]; then
+
     echo "First boot: expanding root partition"
 
     umount /sysroot
@@ -144,7 +430,7 @@ if [ "$DIRECT" = 0 ] && [ "$NOEXPAND" = 0 ] && [ ! -e "$MARKER" ]; then
 
     rc=0
     out="$(GROWPART_RESIZER=sgdisk growpart --update=off "$USERDATA_DEV" 2 2>&1)" || rc=$?
- 
+
     [ -z "$out" ] || echo "$out" >/dev/console
 
     [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] ||
@@ -157,10 +443,10 @@ if [ "$DIRECT" = 0 ] && [ "$NOEXPAND" = 0 ] && [ ! -e "$MARKER" ]; then
     mdev -s 2>/dev/null || true
 
     ROOT_DEV="$(find_uuid "$ROOT_UUID")" ||
-        panic "Root filesystem disappeared after partition resize"
+        panic "Root filesystem disappeared after partition expansion"
 
     BOOT_DEV="$(find_uuid "$BOOT_UUID")" ||
-        panic "Boot filesystem disappeared after partition resize"
+        panic "Boot filesystem disappeared after partition expansion"
 
     mount -t btrfs "$ROOT_DEV" /sysroot ||
         panic "Could not remount Btrfs root"
@@ -169,6 +455,15 @@ if [ "$DIRECT" = 0 ] && [ "$NOEXPAND" = 0 ] && [ ! -e "$MARKER" ]; then
         panic "Could not expand Btrfs filesystem"
 
     touch "$MARKER"
+
+    cat > "$STATE" <<EOF
+# Managed by the Fedora Mobile initramfs
+filesystem_bytes=max
+partition_bytes=max
+partition_number=2
+status=applied
+EOF
+
     sync
 
     echo "Root partition and filesystem expanded"
@@ -178,6 +473,14 @@ mkdir -p /sysroot/boot/efi
 
 mount -t vfat -o umask=0077 "$BOOT_DEV" /sysroot/boot/efi ||
     panic "Could not mount EFI partition"
+
+if [ -n "$ROOT_RESIZE_SIZE" ]; then
+    echo "Removing one-time resize boot entry"
+
+    rm -f /sysroot/boot/efi/loader/entries/fedora-resize*.conf
+
+    sync
+fi
 
 echo "Switching root"
 

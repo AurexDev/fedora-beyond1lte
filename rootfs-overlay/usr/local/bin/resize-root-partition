@@ -1,0 +1,100 @@
+
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+
+die() {
+    echo "resize-root-partition: $*" >&2
+    exit 1
+}
+
+say() {
+    echo "resize-root-partition: $*"
+}
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+[ "$#" -eq 1 ] || die "usage: resize-root-partition SIZE (e.g. 12G or 50%)"
+
+ESP="${ESP_MOUNT:-/boot/efi}"
+ENTRIES="$ESP/loader/entries"
+
+BASE="$ENTRIES/fedora.conf"
+TRIAL="$ENTRIES/fedora-resize+1.conf"
+TRIAL_ID="fedora-resize+1"
+
+case "$1" in
+    *%)
+        PERCENT="${1%?}"
+
+        case "$PERCENT" in
+            ''|*[!0-9]*) die "invalid percentage: $1" ;;
+        esac
+
+        [ "$PERCENT" -ge 1 ] && [ "$PERCENT" -le 100 ] ||
+            die "percentage must be between 1 and 100"
+
+        SIZE_ARG="${PERCENT}%"
+        ;;
+
+    *)
+        RAW="$1"
+
+        case "$RAW" in
+            *[Kk]) UNIT=K; NUMBER="${RAW%?}" ;;
+            *[Mm]) UNIT=M; NUMBER="${RAW%?}" ;;
+            *[Gg]) UNIT=G; NUMBER="${RAW%?}" ;;
+            *[Tt]) UNIT=T; NUMBER="${RAW%?}" ;;
+            *[Pp]) UNIT=P; NUMBER="${RAW%?}" ;;
+            *) UNIT=; NUMBER="$RAW" ;;
+        esac
+
+        case "$NUMBER" in
+            ''|*[!0-9]*) die "invalid size: $1" ;;
+        esac
+
+        case "$UNIT" in
+            K) MULTIPLIER=1024 ;;
+            M) MULTIPLIER=1048576 ;;
+            G) MULTIPLIER=1073741824 ;;
+            T) MULTIPLIER=1099511627776 ;;
+            P) MULTIPLIER=1125899906842624 ;;
+            *) MULTIPLIER=1 ;;
+        esac
+
+        SIZE_ARG="$(awk -v n="$NUMBER" -v m="$MULTIPLIER" \
+            'BEGIN {
+                if (n <= 0) exit 1
+                printf "%.0f\n", n * m
+            }')" || die "invalid size"
+
+        ;;
+esac
+
+mountpoint -q "$ESP" || die "$ESP is not mounted"
+[ -d "$ENTRIES" ] || die "systemd-boot entries directory not found"
+[ -f "$BASE" ] || die "stock entry $BASE not found"
+
+grep -q '^options[[:space:]]' "$BASE" ||
+    die "stock entry has no options line"
+
+# Remove any previous scheduled resize entries.
+rm -f "$ENTRIES"/fedora-resize*.conf
+
+TMP="$TRIAL.tmp.$$"
+trap 'rm -f "$TMP"' EXIT HUP INT TERM
+
+sed \
+    -e 's/^title .*/title Fedora Mobile - Galaxy S10 (Resize Scheduled)/' \
+    -e "s|^options .*|& root_resize_size=$SIZE_ARG root_resize_part=2|" \
+    "$BASE" > "$TMP"
+
+grep -q "root_resize_size=$SIZE_ARG" "$TMP" ||
+    die "failed to generate resize entry"
+
+chmod 0644 "$TMP"
+mv "$TMP" "$TRIAL"
+trap - EXIT HUP INT TERM
+
+sync
+
+say "Resize to $1 scheduled for the next boot."
