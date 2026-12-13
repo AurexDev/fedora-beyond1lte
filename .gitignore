@@ -16,7 +16,7 @@
 *.img
 *.img.*
 
-# Used for local testing
-config-release
-config-vm.old
-build.sh.bak
+# Backups
+/.config
+/config-*
+*.bak
