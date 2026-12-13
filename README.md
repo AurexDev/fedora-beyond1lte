@@ -4,7 +4,7 @@ An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kern
 
 ## Requirements
 - An unlocked Samsung Galaxy S10 (G973F)
-- A Linux machine, with dnf5, an aarch64 toolchain and root access.
+- A Linux machine, with dnf5, an aarch64 toolchain, and root access.
 
 ## Building
 ```bash
@@ -17,7 +17,7 @@ Optionally, testing the built image via QEMU is possible:
 ```
 
 ## Flashing
-This erases ALL of your data!
+### This erases ALL of your data Android /data
 
 Flashing can be done via a standard AOSP recovery, by using the fastbootd mode:
 ```bash
