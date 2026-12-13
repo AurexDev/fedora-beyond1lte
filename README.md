@@ -26,7 +26,12 @@ fastboot flash boot out/u-boot.img
 fastboot flash userdata out/fedora-aarch64-4kn.img
 ```
 
-The login username is "user" with the password "123456"	
+The login username is "user" with the password "123456". 
+
+You can later change the password with:
+```bash
+sudo passwd user
+```
 
 ## What works
 - Wi-Fi
@@ -35,6 +40,7 @@ The login username is "user" with the password "123456"
 
 ## What does not work
 
+- Landscape mode
 - SELinux (enforcing=0)
 - Front & back camera
 - Sensors
