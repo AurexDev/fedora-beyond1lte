@@ -1,14 +1,22 @@
+# Build outputs (Image, kernel.tar.gz, u-boot.*, rootfs.btrfs, esp.fat, disk image)
 /out/
+
+# Fetched sources, kernel/U-Boot build trees, stamps, initramfs staging, dnf repo files
+/.build/
+
+# Working trees populated by build.sh (anchored so rootfs-overlay/ and esp-overlay/ stay tracked)
 /rootfs/
 /esp/
 
-/.build/
+# DNF package/metadata cache and logs
 /.cache/
-
 /logs/
 
-# Temporary files
-*.tmp
-*.log
-*.swp
-*~
+# Stray disk images
+*.img
+*.img.*
+
+# Used for local testing
+config-release
+config-vm.old
+build.sh.bak

@@ -1,0 +1,23 @@
+diff --git a/include/u-boot/openssl-engine.h b/include/u-boot/openssl-engine.h
+new file mode 100644
+--- /dev/null
++++ b/include/u-boot/openssl-engine.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifndef _U_BOOT_OPENSSL_ENGINE_H
++#define _U_BOOT_OPENSSL_ENGINE_H
++
++#include <openssl/opensslconf.h>
++
++#if defined(__has_include)
++# if __has_include(<openssl/engine.h>) && !defined(OPENSSL_NO_ENGINE)
++#  include <openssl/engine.h>
++#  define OSSL_ENGINE_SUPPORTED
++# endif
++#endif
++
++#ifndef OSSL_ENGINE_SUPPORTED
++typedef struct engine_st ENGINE;
++#endif
++
++#endif

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+
+# SPDX-License-Identifier: GPL-2.0-only
 set -Eeuo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,6 +10,8 @@ ROOT_SIZE="${ROOT_SIZE:-8G}"
 IMAGE_NAME="${IMAGE_NAME:-fedora-aarch64-4kn.img}"
 JOBS="${JOBS:-$(nproc)}"
 SECTOR_SIZE=4096
+
+CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 
 TARGET="${1:-all}"
 if (($# > 1)); then
@@ -24,53 +28,28 @@ case "$TARGET" in
         ;;
 esac
 
-if [[ ! -f /.dockerenv && ! -f /run/.containerenv && "${IN_IMAGE_BUILDER:-0}" != 1 ]]; then
-    command -v docker >/dev/null 2>&1 || {
-        echo "docker is required on the host" >&2
-        exit 1
-    }
+OWNER_UID="${SUDO_UID:-0}"
+OWNER_GID="${SUDO_GID:-0}"
 
-    cd "$PROJECT_DIR"
-    docker buildx build \
-        --progress=plain \
-        --platform linux/arm64 \
-        --load \
-        -t fedora-image-builder:45 .
-
-    exec docker run --rm -t \
-        --platform linux/arm64 \
-        --cap-add SYS_ADMIN \
-        --security-opt apparmor=unconfined \
-        -e IN_IMAGE_BUILDER=1 \
-        -e "FEDORA_RELEASE=$FEDORA_RELEASE" \
-        -e "ESP_SIZE=$ESP_SIZE" \
-        -e "ROOT_SIZE=$ROOT_SIZE" \
-        -e "IMAGE_NAME=$IMAGE_NAME" \
-        -e "JOBS=$JOBS" \
-        -v "$PROJECT_DIR:/work" \
-        -w /work \
-        fedora-image-builder:45 "$TARGET"
+if ((EUID != 0)); then
+    echo "Host build with mount/chroot/dnf5 requires root (run with sudo)." >&2
+    exit 1
 fi
 
 cd "$PROJECT_DIR"
 
-if [[ "$(uname -m)" != aarch64 ]]; then
-    echo "Builder container must be ARM64; got $(uname -m)" >&2
-    exit 1
-fi
-
 OUT="$PROJECT_DIR/out"
 BUILD="$PROJECT_DIR/.build"
 KERNEL_REPO="https://github.com/tannerbruhn/exynos-9820-mainline-linux.git"
-KERNEL_BRANCH="${KERNEL_BRANCH:-main}"
+KERNEL_REV="${KERNEL_REV:-c27008f754c7c8bd6e8f0c6c6431dbb8cff426af}"
 EXPECTED_KREL="7.2.0-rc2"
 KERNEL_SOURCE="$BUILD/kernel-source"
 KERNEL_OUTPUT="$BUILD/kernel-output"
 KERNEL_ARTIFACT="$BUILD/kernel-artifact"
 KERNEL_CONFIG="$KERNEL_OUTPUT/.config"
-PATCH="$PROJECT_DIR/patches/kernel/0001-tools-add-u128-types.patch"
+KERNEL_PATCH_DIR="$PROJECT_DIR/patches/kernel"
 UBOOT_REPO="https://github.com/tannerbruhn/u-boot.git"
-UBOOT_BRANCH="main"
+UBOOT_REV="${UBOOT_REV:-664f61f8907d988c15a356ddcaa19d3b791cb649}"
 UBOOT_SOURCE="$BUILD/u-boot-source"
 UBOOT_OUTPUT="$BUILD/u-boot-output"
 UBOOT_PATCH_DIR="$PROJECT_DIR/patches/u-boot"
@@ -87,74 +66,66 @@ require_commands() {
     done
 }
 
-clone_or_update() {
-    local repo="$1"
-    local branch="$2"
-    local destination="$3"
-
-    if [[ ! -d "$destination/.git" ]]; then
-        git clone --depth=1 --single-branch --branch "$branch" \
-            "$repo" "$destination"
-    else
-        git -C "$destination" fetch --depth=1 origin "$branch"
-        git -C "$destination" reset --hard FETCH_HEAD
-    fi
-}
-
-apply_patch_series() {
-    local source="$1"
-    local patch_dir="$2"
-    local patch
+prepare_source() {
+    local repo="$1" rev="$2" dest="$3" patch_dir="$4"
+    local stamp="$dest.stamp" want patch
     local -a patches
 
     shopt -s nullglob
     patches=("$patch_dir"/*.patch)
     shopt -u nullglob
-
     if ((${#patches[@]} == 0)); then
         echo "No patches found in $patch_dir" >&2
         exit 1
     fi
 
+    want="$rev $(cat "${patches[@]}" | sha256sum | cut -d' ' -f1)"
+
+    if [[ -d "$dest/.git" && -f "$stamp" && "$(<"$stamp")" == "$want" ]]; then
+        echo "==> $(basename "$dest") is up to date, leaving it untouched"
+        return 0
+    fi
+
+    if [[ ! -d "$dest/.git" ]]; then
+        git init -q "$dest"
+        git -C "$dest" remote add origin "$repo"
+    fi
+
+    if [[ "$(git -C "$dest" rev-parse HEAD 2>/dev/null || true)" != "$rev" ]]; then
+        git -C "$dest" fetch --depth=1 origin "$rev"
+    fi
+
+    rm -f "$stamp"
+    git -C "$dest" reset -q --hard "$rev"
+    git -C "$dest" clean -fdq
+
     for patch in "${patches[@]}"; do
-        if git -C "$source" apply --reverse --check "$patch" >/dev/null 2>&1; then
-            echo "==> U-Boot patch already applied: $(basename "$patch")"
-        elif git -C "$source" apply --check "$patch"; then
-            echo "==> Applying U-Boot patch: $(basename "$patch")"
-            git -C "$source" apply "$patch"
-        else
-            echo "Cannot apply U-Boot patch: $patch" >&2
-            echo "The U-Boot source may have changed; inspect the patch before continuing." >&2
+        echo "==> Applying $(basename "$patch")"
+        git -C "$dest" apply "$patch" || {
+            echo "Cannot apply $patch" >&2
             exit 1
-        fi
+        }
     done
+
+    printf '%s\n' "$want" > "$stamp"
 }
 
 build_kernel() {
     require_commands git make clang ld.lld llvm-ar llvm-nm llvm-objcopy \
         llvm-objdump llvm-readelf llvm-strip bc bison flex pahole sha256sum \
-        tar depmod
+        tar depmod "${CROSS_COMPILE}gcc"
 
     local krel
-    local kernel_make_args=(ARCH=arm64 LLVM=1 LOCALVERSION=)
+    local kernel_make_args=(
+        ARCH=arm64
+        CROSS_COMPILE="$CROSS_COMPILE"
+        LLVM=1
+        LOCALVERSION=
+    )
 
-    echo "==> Fetching kernel source from $KERNEL_REPO ($KERNEL_BRANCH)"
-    clone_or_update "$KERNEL_REPO" "$KERNEL_BRANCH" "$KERNEL_SOURCE"
+    echo "==> Preparing kernel source at ${KERNEL_REV:0:12}"
 
-    if [[ ! -f "$PATCH" ]]; then
-        echo "Missing kernel patch: $PATCH" >&2
-        exit 1
-    fi
-
-    if git -C "$KERNEL_SOURCE" apply --reverse --check "$PATCH" 2>/dev/null; then
-        echo "==> Kernel patch already applied"
-    elif git -C "$KERNEL_SOURCE" apply --check "$PATCH"; then
-        echo "==> Applying kernel patch"
-        git -C "$KERNEL_SOURCE" apply "$PATCH"
-    else
-        echo "Cannot apply kernel patch: $PATCH" >&2
-        exit 1
-    fi
+    prepare_source "$KERNEL_REPO" "$KERNEL_REV" "$KERNEL_SOURCE" "$KERNEL_PATCH_DIR"
 
     if [[ ! -f "$PROJECT_DIR/config" ]]; then
         echo "Missing the bundled kernel config: $PROJECT_DIR/config" >&2
@@ -164,10 +135,16 @@ build_kernel() {
     mkdir -p "$KERNEL_OUTPUT"
     rm -rf "$KERNEL_ARTIFACT" "$OUT/kernel.tar.gz" "$OUT/Image"
 
-    echo "==> Loading the complete kernel config and running olddefconfig"
-    cp "$PROJECT_DIR/config" "$KERNEL_CONFIG"
-    make -s -C "$KERNEL_SOURCE" O="$KERNEL_OUTPUT" \
-        "${kernel_make_args[@]}" olddefconfig
+    local config_stamp="$KERNEL_OUTPUT/.config.bundled"
+    if [[ ! -f "$KERNEL_CONFIG" ]] || ! cmp -s "$PROJECT_DIR/config" "$config_stamp"; then
+        echo "==> Kernel config changed; loading it and running olddefconfig"
+        cp "$PROJECT_DIR/config" "$KERNEL_CONFIG"
+        make -s -C "$KERNEL_SOURCE" O="$KERNEL_OUTPUT" \
+            "${kernel_make_args[@]}" olddefconfig
+        cp "$PROJECT_DIR/config" "$config_stamp"
+    else
+        echo "==> Kernel config unchanged"
+    fi
 
     if grep -qx 'CONFIG_LOCALVERSION_AUTO=y' "$KERNEL_CONFIG"; then
         echo "CONFIG_LOCALVERSION_AUTO must be disabled in config." >&2
@@ -268,20 +245,21 @@ build_kernel() {
 }
 
 build_uboot() {
-    require_commands git make mkbootimg
+    require_commands git make mkbootimg "${CROSS_COMPILE}gcc"
 
-    echo "==> Fetching U-Boot source from $UBOOT_REPO ($UBOOT_BRANCH)"
-    clone_or_update "$UBOOT_REPO" "$UBOOT_BRANCH" "$UBOOT_SOURCE"
-    apply_patch_series "$UBOOT_SOURCE" "$UBOOT_PATCH_DIR"
+    echo "==> Preparing U-Boot source at ${UBOOT_REV:0:12}"
+    prepare_source "$UBOOT_REPO" "$UBOOT_REV" "$UBOOT_SOURCE" "$UBOOT_PATCH_DIR"
 
     rm -f "$OUT/u-boot.bin" "$OUT/u-boot.img"
     mkdir -p "$UBOOT_OUTPUT"
 
     echo "==> Configuring U-Boot for Exynos 9820"
-    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" exynos9820_defconfig
+    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" \
+        ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" exynos9820_defconfig
 
     echo "==> Building U-Boot ($JOBS jobs)"
-    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" -j"$JOBS"
+    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" \
+        ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" -j"$JOBS"
 
     if [[ ! -s "$UBOOT_OUTPUT/u-boot.bin" ]]; then
         echo "U-Boot build did not produce $UBOOT_OUTPUT/u-boot.bin" >&2
@@ -298,13 +276,37 @@ build_uboot() {
     echo "    Android boot image: $OUT/u-boot.img"
 }
 
+prepare_fedora_repos() {
+    local repo_dir="$1"
+    mkdir -p "$repo_dir"
+    cat > "$repo_dir/fedora-aarch64.repo" <<EOF_REPOS
+[fedora]
+name=Fedora \$releasever - aarch64
+metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-\$releasever&arch=aarch64
+enabled=1
+repo_gpgcheck=0
+type=rpm
+gpgcheck=0
+skip_if_unavailable=False
+
+[updates]
+name=Fedora \$releasever - Updates - aarch64
+metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f\$releasever&arch=aarch64
+enabled=1
+repo_gpgcheck=0
+type=rpm
+gpgcheck=0
+skip_if_unavailable=False
+EOF_REPOS
+}
+
 build_rootfs() {
     require_commands dnf5 mount umount mountpoint mkfs.btrfs mkfs.vfat \
-        mcopy mmd sfdisk uuidgen numfmt grub2-mkstandalone cpio gzip tar \
-        sha256sum blkid systemctl openssl chroot id depmod find mknod dd stat \
-        awk sed grep cp chown truncate
+        mcopy mmd sfdisk uuidgen numfmt cpio gzip tar \
+        sha256sum blkid openssl chroot id depmod find mknod dd stat \
+        awk sed grep cp chown truncate qemu-aarch64-static
 
-    local rootfs="$PROJECT_DIR/rootfs"
+    rootfs="$PROJECT_DIR/rootfs"
     local esp="$PROJECT_DIR/esp"
     local initrd_pkgs="$BUILD/initramfs-packages"
     local initrd_root="$BUILD/initramfs"
@@ -317,6 +319,7 @@ build_rootfs() {
     local boot_fs_uuid esp_bytes root_bytes esp_sectors root_sectors
     local esp_start root_start disk_sectors disk_bytes root_image_bytes
     local user_uid user_gid password_hash
+    local dnf_repos_dir="$BUILD/dnf-repos"
     local dnf_cache="$PROJECT_DIR/.cache/dnf"
     local dnf_log_dir="$PROJECT_DIR/logs/dnf"
 
@@ -330,13 +333,24 @@ build_rootfs() {
 
     mkdir -p "$OUT" "$BUILD" "$dnf_cache/system" "$dnf_cache/packages" \
         "$dnf_log_dir"
-    rm -rf "$rootfs" "$esp" "$initrd_pkgs" "$initrd_root"
-    mkdir -p "$rootfs" "$esp/EFI/BOOT" "$initrd_pkgs" "$initrd_root"
+    prepare_fedora_repos "$dnf_repos_dir"
+    if grep -qF -- "$rootfs/" /proc/self/mountinfo; then
+        echo "==> Stale mounts under $rootfs, unmounting" >&2
+        umount -R -l "$rootfs/run" "$rootfs/dev" "$rootfs/sys" "$rootfs/proc" 2>/dev/null || true
+        if grep -qF -- "$rootfs/" /proc/self/mountinfo; then
+            echo "Mounts under $rootfs are still active; refusing to delete." >&2
+            exit 1
+        fi
+    fi
+    rm -rf --one-file-system "$rootfs" "$esp" "$initrd_pkgs" "$initrd_root"
+    mkdir -p "$rootfs" "$esp/EFI/BOOT" "$esp/EFI/systemd" \
+        "$esp/loader/entries" "$esp/dtbs" "$initrd_pkgs" "$initrd_root"
     rm -f "$root_image" "$esp_image" "$disk_image"
 
     local dnf_common_args=(
-        --use-host-config
+        --setopt=reposdir="$dnf_repos_dir"
         --releasever="$FEDORA_RELEASE"
+        --forcearch=aarch64
         --setopt=install_weak_deps=False
         --setopt=keepcache=True
         --setopt=max_downloads_per_mirror=10
@@ -383,7 +397,7 @@ build_rootfs() {
         done
         set -e
     }
-    trap cleanup_mounts EXIT
+    trap cleanup_mounts EXIT INT TERM
 
     echo "==> Preparing Fedora $FEDORA_RELEASE ARM64 rootfs"
     mkdir -p "$rootfs"/{proc,sys,dev,run} "$rootfs/etc"
@@ -410,17 +424,15 @@ build_rootfs() {
         fi
     done
 
-    cleanup_mounts
-    trap - EXIT
-
     if [[ -d "$PROJECT_DIR/rootfs-overlay" ]]; then
-        cp -a "$PROJECT_DIR/rootfs-overlay/." "$rootfs/"
+        cp -a --no-preserve=ownership "$PROJECT_DIR/rootfs-overlay/." "$rootfs/"
+chown root:root "$rootfs"
     fi
 
-    echo "==> Installing custom kernel $kernel_release into rootfs"
-    install -d "$rootfs/boot/dtbs" "$rootfs/lib/modules"
-    install -m 0644 "$kernel_release_dir/boot/vmlinuz" "$rootfs/boot/vmlinuz"
-    cp -a "$kernel_release_dir/boot/dtbs/." "$rootfs/boot/dtbs/"
+    echo "==> Installing custom kernel $kernel_release into ESP and rootfs"
+    install -d "$rootfs/boot" "$rootfs/lib/modules" "$esp/dtbs"
+    install -m 0644 "$kernel_release_dir/boot/vmlinuz" "$esp/vmlinuz"
+    cp -a "$kernel_release_dir/boot/dtbs/." "$esp/dtbs/"
     cp -a "$kernel_release_dir/lib/modules/." "$rootfs/lib/modules/"
     install -m 0644 "$kernel_release_dir/boot/config-$kernel_release" \
         "$rootfs/boot/config-$kernel_release"
@@ -448,6 +460,65 @@ build_rootfs() {
         password_hash="$(openssl passwd -6 '123456')"
         sed -i "s|^user:[^:]*:|user:${password_hash}:|" "$rootfs/etc/shadow"
     fi
+
+echo "==> Installing phosh.service"
+    cat > "$rootfs/etc/systemd/system/phosh.service" <<'EOF_PHOSH'
+[Unit]
+Description=Phosh, a shell for mobile phones
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+After=rc-local.service plymouth-quit-wait.service systemd-user-sessions.service
+OnFailure=getty@tty1.service
+Wants=dbus.socket
+After=dbus.socket
+After=NetworkManager.service
+Wants=NetworkManager.service
+After=session-c1.scope
+Before=graphical.target
+ConditionPathExists=/dev/tty0
+
+[Service]
+Environment=LANG=C.UTF-8
+Environment=XDG_CURRENT_DESKTOP=Phosh:GNOME
+Environment=XDG_SESSION_DESKTOP=phosh
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=capsh --noamb -- -c "exec /usr/bin/phosh-session"
+ExecStartPost=+chvt 7
+TimeoutStartSec=30
+User=1000
+PAMName=login
+WorkingDirectory=~
+Restart=always
+RestartSec=5s
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty7
+UtmpMode=user
+
+[Install]
+WantedBy=graphical.target
+EOF_PHOSH
+
+    for f in /usr/bin/phosh-session /usr/sbin/capsh /usr/bin/chvt /etc/pam.d/login; do
+        [[ -e "$rootfs$f" ]] || echo "WARNING: $f is missing from the rootfs" >&2
+    done
+
+    chroot "$rootfs" /usr/bin/systemctl set-default graphical.target
+    chroot "$rootfs" /usr/bin/systemctl enable \
+        NetworkManager.service \
+        phosh.service \
+        s10-firmware.service \
+        chronyd.service
+
+    ln -sf /usr/share/zoneinfo/Etc/UTC "$rootfs/etc/localtime"
+
+    cleanup_mounts
+    trap - EXIT
 
     root_fs_uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
     root_partuuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -501,7 +572,7 @@ EOF_FSTAB
         exit 1
     fi
 
-    mkdir -p "$initrd_root/usr/bin/bb" "$initrd_root"/{dev,proc,sys,run,sysroot,init.d}
+    mkdir -p "$initrd_root/usr/bin/bb" "$initrd_root"/{dev,proc,sys,run,sysroot,tmp,init.d}
     ln -sf ../busybox.musl.static "$initrd_root/usr/bin/bb/busybox"
     "$initrd_root/usr/bin/bb/busybox" --install -s "$initrd_root/usr/bin/bb"
 
@@ -519,14 +590,7 @@ EOF_FSTAB
     (
         cd "$initrd_root"
         find . -print0 | cpio --null -o -H newc --owner=0:0 | gzip -9n
-    ) > "$rootfs/boot/initramfs.img"
-
-    systemctl --root="$rootfs" set-default graphical.target
-    systemctl --root="$rootfs" enable \
-        NetworkManager.service \
-        bluetooth.service \
-        plasmalogin.service \
-        s10-firmware.service
+    ) > "$esp/initramfs.img"
 
     if [[ ! -e "$rootfs/etc/hostname" ]]; then
         printf '%s\n' fedora-arm64 > "$rootfs/etc/hostname"
@@ -537,25 +601,40 @@ EOF_FSTAB
     grep -qxF 'PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1' "$rootfs/etc/environment" ||
         printf '%s\n' 'PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1' >> "$rootfs/etc/environment"
 
-    echo "==> Preparing GRUB2 ARM64 EFI loader"
-    local grub_module_dir="/usr/lib/grub/arm64-efi"
-    if [[ ! -d "$grub_module_dir" ]]; then
-        echo "GRUB ARM64 module directory not found: $grub_module_dir" >&2
+    echo "==> Preparing systemd-boot ARM64 EFI loader"
+    local systemd_boot_binary="$rootfs/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
+    if [[ ! -s "$systemd_boot_binary" ]]; then
+        echo "Missing ARM64 systemd-boot binary: $systemd_boot_binary" >&2
+        echo "Check that systemd-boot-unsigned is present in packages.txt." >&2
         exit 1
     fi
 
-    mkdir -p "$esp/EFI/BOOT"
-    sed \
-        -e "s/@BOOT_FS_UUID@/$boot_fs_uuid/g" \
-        -e "s/@ROOT_FS_UUID@/$root_fs_uuid/g" \
-        "$PROJECT_DIR/grub/grub.cfg" > "$esp/EFI/BOOT/grub.cfg"
+    install -m 0644 "$systemd_boot_binary" \
+        "$esp/EFI/systemd/systemd-bootaa64.efi"
+    install -m 0644 "$systemd_boot_binary" "$esp/EFI/BOOT/BOOTAA64.EFI"
 
-    grub2-mkstandalone \
-        --directory="$grub_module_dir" \
-        --format=arm64-efi \
-        --output="$esp/EFI/BOOT/BOOTAA64.EFI" \
-        --modules="part_gpt fat btrfs search search_fs_uuid linux normal" \
-        "boot/grub/grub.cfg=$esp/EFI/BOOT/grub.cfg"
+    if [[ ! -f "$PROJECT_DIR/bootloader/loader.conf" ]]; then
+        echo "Missing bootloader/loader.conf" >&2
+        exit 1
+    fi
+    install -m 0644 "$PROJECT_DIR/bootloader/loader.conf" \
+        "$esp/loader/loader.conf"
+
+    shopt -s nullglob
+    local -a boot_entries=("$PROJECT_DIR"/bootloader/entries/*.conf)
+    shopt -u nullglob
+    if ((${#boot_entries[@]} == 0)); then
+        echo "No systemd-boot entries found in bootloader/entries" >&2
+        exit 1
+    fi
+
+    local entry
+    for entry in "${boot_entries[@]}"; do
+        sed \
+            -e "s/@BOOT_FS_UUID@/$boot_fs_uuid/g" \
+            -e "s/@ROOT_FS_UUID@/$root_fs_uuid/g" \
+            "$entry" > "$esp/loader/entries/$(basename "$entry")"
+    done
 
     if [[ -d "$PROJECT_DIR/esp-overlay" ]]; then
         cp -a "$PROJECT_DIR/esp-overlay/." "$esp/"
@@ -565,6 +644,7 @@ EOF_FSTAB
     mmd -i "$esp_image" ::/EFI 2>/dev/null || true
     mmd -i "$esp_image" ::/EFI/BOOT 2>/dev/null || true
     mcopy -s -o -i "$esp_image" "$esp"/* ::/
+
     echo "==> Creating Btrfs root filesystem image"
     truncate -s "$root_bytes" "$root_image"
     mkfs.btrfs -f \
@@ -607,6 +687,31 @@ EOF_GPT
     sfdisk --dump --sector-size "$SECTOR_SIZE" "$disk_image"
 }
 
+fix_permissions() {
+    local uid="${SUDO_UID:-0}"
+    local gid="${SUDO_GID:-0}"
+
+    if ((uid == 0 && gid == 0)); then
+        return 0
+    fi
+
+    echo "==> Restoring ownership to $uid:$gid"
+    local path
+    for path in "$OUT" "$BUILD" "$PROJECT_DIR/.cache" "$PROJECT_DIR/logs"; do
+        if [[ -e "$path" ]]; then
+            chown -R "$uid:$gid" "$path"
+        fi
+    done
+
+    # Only chown rootfs/esp if nothing under them is still mounted
+    local dir
+    for dir in "$PROJECT_DIR/rootfs" "$PROJECT_DIR/esp"; do
+        if [[ -e "$dir" ]] && ! findmnt -rn -R "$dir" >/dev/null 2>&1; then
+            chown -R "$uid:$gid" "$dir"
+        fi
+    done
+}
+
 case "$TARGET" in
     kernel)
         build_kernel
@@ -623,3 +728,5 @@ case "$TARGET" in
         build_rootfs
         ;;
 esac
+
+fix_permissions

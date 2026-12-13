@@ -1,20 +1,45 @@
 # Fedora ARM64 for the Samsung Galaxy S10 (beyond1lte)
 
-An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kernel (https://github.com/tannerbruhn/exynos-9820-mainline-linux).
+An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kernel (https://github.com/tannerbruhn/exynos-9820-mainline-linux), U-Boot and systemd-boot.
 
-# Building
-Docker is required for building, run:
+## Requirements
+- An unlocked Samsung Galaxy S10 (G973F)
+- A Linux machine, with dnf5, an aarch64 toolchain and root access.
+
+## Building
 ```bash
-./build.sh
+sudo ./build.sh # add rootfs|kernel|u-boot|all to build specific components
 ```
 
-GitHub Workflows are also available.
-
-The final disk image (fedora-aarch64-4kn.img) is produced in the out/ directory, containg a GPT table, the ESP, and the Root FS.
-
-# Flashing
-TWRP, or LineageOS recovery is recommended, enter fastbootd mode and execute:
+Optionally, testing the built image via QEMU is possible:
 ```bash
+./qemu.sh
+```
+
+## Flashing
+This erases ALL of your data!
+
+Flashing can be done via a standard AOSP recovery, by using the fastbootd mode:
+```bash
+fastboot devices # verify that the device shows
 fastboot flash boot out/u-boot.img
-fastboto flash userdata out/fedora-aarch64-4kn.img
+fastboot flash userdata out/fedora-aarch64-4kn.img
 ```
+
+The login username is "user" with the password "123456"	
+
+## What works
+- Wi-Fi
+- GPU acceleration (visual artifacts appeard)
+- Haptics
+
+## What does not work
+
+- SELinux (enforcing=0)
+- Front & back camera
+- Sensors
+- Mobile data & calling
+- Bluetooth
+
+## License
+This project, the Linux kernel, and U-Boot are all licensed under the GPL-2.0-only license.

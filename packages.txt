@@ -3,9 +3,14 @@ bash
 coreutils
 dnf5
 systemd
+chrony
+
+# UEFI boot manager
+systemd-boot-unsigned
 iproute
 iputils
 shadow-utils
+procps-ng
 
 # Storage and kernel module management
 btrfs-progs
@@ -16,21 +21,20 @@ systemd-udev
 NetworkManager
 NetworkManager-wifi
 wpa_supplicant
-bluez
-ModemManager
-iio-sensor-proxy
+gnome-keyring
+gnome-keyring-pam
+libsecret
 
-# Plasma Mobile
-plasma-mobile
-plasma-workspace
-plasma-lookandfeel-fedora-mobile
-plasma-keyboard
-plasma-nm
-plasma-pa
-plasma-systemsettings
-kwin-wayland
-plasma-login-manager
-qmlkonsole
+# Phosh
+phosh
+phoc
+stevia
+stevia-phosh-osk-provider
+feedbackd
+gnome-settings-daemon
+gnome-control-center
+gnome-console
+callaudiod
 
 # Graphics
 mesa-dri-drivers
@@ -40,6 +44,7 @@ mesa-libGL
 mesa-libgbm
 libdrm
 vulkan-loader
+libglvnd-gles
 
 # Audio
 pipewire
@@ -67,3 +72,7 @@ nftables
 iptables-nft
 openssh-clients
 curl
+
+# PAM / logind session support
+systemd-pam
+kbd
