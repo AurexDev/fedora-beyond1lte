@@ -30,7 +30,7 @@ The login username is "user" with the password "123456"
 
 ## What works
 - Wi-Fi
-- GPU acceleration (visual artifacts appeard)
+- GPU acceleration (With some visual artifacts)
 - Haptics
 
 ## What does not work
