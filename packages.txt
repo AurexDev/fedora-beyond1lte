@@ -4,6 +4,7 @@ coreutils
 dnf5
 systemd
 chrony
+ncurses
 
 # UEFI boot manager
 systemd-boot-unsigned
