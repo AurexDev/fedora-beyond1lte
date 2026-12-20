@@ -1,6 +1,6 @@
 # Fedora ARM64 for the Samsung Galaxy S10 (beyond1lte)
 
-An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kernel (https://github.com/tannerbruhn/exynos-9820-mainline-linux), U-Boot and systemd-boot.
+An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kernel (https://github.com/tannerbruhn/exynos-9820-mainline-linux), Mu-Silicium firmware (https://github.com/AurexDev/uefi-beyond1lte) and systemd-boot.
 
 ## Requirements
 - An unlocked Samsung Galaxy S10 (G973F)
@@ -8,7 +8,7 @@ An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kern
 
 ## Building
 ```bash
-sudo ./build.sh # add rootfs|kernel|u-boot|all to build specific components
+sudo ./build.sh # add rootfs|kernel|uefi|all to build specific components
 ```
 
 Optionally, testing the built image via QEMU is possible:
@@ -22,8 +22,8 @@ Optionally, testing the built image via QEMU is possible:
 Flashing can be done via a standard AOSP recovery, by using the fastbootd mode:
 ```bash
 fastboot devices # verify that the device shows
-fastboot flash boot out/u-boot.img
-fastboot flash userdata out/fedora-aarch64-4kn.img
+fastboot flash boot out/Mu-beyond1lte.img
+fastboot flash userdata out/fedora-aarch64-4kn.simg
 ```
 
 The login username is "user" with the password "123456". 
@@ -49,4 +49,5 @@ sudo passwd user
 - Bluetooth
 
 ## License
-This project, the Linux kernel, and U-Boot are all licensed under the GPL-2.0-only license.
+- This project, the Linux kernel, all licensed under the GPL-2.0-only license.
+- Mu-Silicium is licensed under BSD-2-Clause, with drivers under GPLDrivers licensed under GPL-2.0-or-later.

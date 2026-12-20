@@ -15,15 +15,15 @@ CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 
 TARGET="${1:-all}"
 if (($# > 1)); then
-    echo "Usage: $0 [kernel|rootfs|u-boot|all]" >&2
+    echo "Usage: $0 [kernel|rootfs|uefi|all]" >&2
     exit 2
 fi
 
 case "$TARGET" in
-    kernel|rootfs|u-boot|all) ;;
+    kernel|rootfs|uefi|all) ;;
     *)
         echo "Unknown build target: $TARGET" >&2
-        echo "Usage: $0 [kernel|rootfs|u-boot|all]" >&2
+        echo "Usage: $0 [kernel|rootfs|uefi|all]" >&2
         exit 2
         ;;
 esac
@@ -31,8 +31,8 @@ esac
 OWNER_UID="${SUDO_UID:-0}"
 OWNER_GID="${SUDO_GID:-0}"
 
-if ((EUID != 0)); then
-    echo "Host build with mount/chroot/dnf5 requires root (run with sudo)." >&2
+if ((EUID != 0)) && [[ "$TARGET" == rootfs || "$TARGET" == all ]]; then
+    echo "Rootfs build requires root (run with sudo)." >&2
     exit 1
 fi
 
@@ -48,11 +48,13 @@ KERNEL_OUTPUT="$BUILD/kernel-output"
 KERNEL_ARTIFACT="$BUILD/kernel-artifact"
 KERNEL_CONFIG="$KERNEL_OUTPUT/.config"
 KERNEL_PATCH_DIR="$PROJECT_DIR/patches/kernel"
-UBOOT_REPO="https://github.com/tannerbruhn/u-boot.git"
-UBOOT_REV="${UBOOT_REV:-664f61f8907d988c15a356ddcaa19d3b791cb649}"
-UBOOT_SOURCE="$BUILD/u-boot-source"
-UBOOT_OUTPUT="$BUILD/u-boot-output"
-UBOOT_PATCH_DIR="$PROJECT_DIR/patches/u-boot"
+UEFI_REPO="https://github.com/AurexDev/uefi-beyond1lte.git"
+UEFI_REV="${UEFI_REV:-5dd75a27048cd5b03fb2f0b41e5af06bd43fa98e}"
+UEFI_SOURCE="$BUILD/uefi-source"
+UEFI_WORK="$BUILD/uefi-work"
+UEFI_OUTPUT="$BUILD/uefi-output"
+UEFI_IMAGE="$OUT/Mu-beyond1lte.img"
+UEFI_DTB="$OUT/beyond1lte.dtb"
 
 mkdir -p "$OUT" "$BUILD"
 
@@ -244,36 +246,72 @@ build_kernel() {
     echo "    Kernel bundle: $OUT/kernel.tar.gz"
 }
 
-build_uboot() {
-    require_commands git make mkbootimg "${CROSS_COMPILE}gcc"
 
-    echo "==> Preparing U-Boot source at ${UBOOT_REV:0:12}"
-    prepare_source "$UBOOT_REPO" "$UBOOT_REV" "$UBOOT_SOURCE" "$UBOOT_PATCH_DIR"
+build_uefi() {
+    require_commands git python3 make
 
-    rm -f "$OUT/u-boot.bin" "$OUT/u-boot.img"
-    mkdir -p "$UBOOT_OUTPUT"
+    echo "==> Preparing Mu-Silicium builder at $UEFI_REV"
 
-    echo "==> Configuring U-Boot for Exynos 9820"
-    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" \
-        ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" exynos9820_defconfig
+    if [[ ! -d "$UEFI_SOURCE/.git" ]]; then
+        if [[ -e "$UEFI_SOURCE" ]]; then
+            echo "UEFI source directory exists but is not a Git checkout." >&2
+            exit 1
+        fi
 
-    echo "==> Building U-Boot ($JOBS jobs)"
-    make -C "$UBOOT_SOURCE" O="$UBOOT_OUTPUT" \
-        ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" -j"$JOBS"
+        git clone "$UEFI_REPO" "$UEFI_SOURCE"
+    fi
 
-    if [[ ! -s "$UBOOT_OUTPUT/u-boot.bin" ]]; then
-        echo "U-Boot build did not produce $UBOOT_OUTPUT/u-boot.bin" >&2
+    git -C "$UEFI_SOURCE" remote set-url origin "$UEFI_REPO"
+    git -C "$UEFI_SOURCE" fetch --depth=1 origin "$UEFI_REV"
+    git -C "$UEFI_SOURCE" reset --hard FETCH_HEAD
+    git -C "$UEFI_SOURCE" clean -fdq
+    git -C "$UEFI_SOURCE" submodule update --init --recursive
+
+    if [[ ! -x "$UEFI_SOURCE/build.sh" ]]; then
+        echo "Mu-Silicium build.sh is missing or not executable." >&2
         exit 1
     fi
 
-    install -m 0644 "$UBOOT_OUTPUT/u-boot.bin" "$OUT/u-boot.bin"
+    echo "==> Building Mu-Silicium for beyond1lte"
 
-    echo "==> Packaging U-Boot with AOSP mkbootimg"
-    mkbootimg --kernel "$OUT/u-boot.bin" --output "$OUT/u-boot.img"
+    rm -rf "$UEFI_OUTPUT"
+    mkdir -p "$UEFI_OUTPUT" "$UEFI_WORK"
 
-    echo "==> U-Boot build complete"
-    echo "    Raw binary: $OUT/u-boot.bin"
-    echo "    Android boot image: $OUT/u-boot.img"
+    WORK_DIR="$UEFI_WORK" \
+        "$UEFI_SOURCE/build.sh" \
+        --release \
+        --output "$UEFI_OUTPUT"
+
+    local image="$UEFI_OUTPUT/Mu-beyond1lte.img"
+    local dtb="$UEFI_OUTPUT/beyond1lte.dtb"
+
+    if [[ ! -s "$image" ]]; then
+        echo "Mu-Silicium did not produce Mu-beyond1lte.img." >&2
+        exit 1
+    fi
+
+    if [[ "$(head -c 8 "$image")" != "ANDROID!" ]]; then
+        echo "Mu-Silicium output is not a valid Android boot image." >&2
+        exit 1
+    fi
+
+    if [[ ! -s "$dtb" ]]; then
+        echo "Mu-Silicium did not produce beyond1lte.dtb." >&2
+        exit 1
+    fi
+
+    rm -rf "$OUT/uefi"
+    mkdir -p "$OUT/uefi"
+    cp -a "$UEFI_OUTPUT/." "$OUT/uefi/"
+
+    install -m 0644 "$image" "$UEFI_IMAGE"
+    install -m 0644 "$dtb" "$UEFI_DTB"
+
+    echo
+    echo "==> Mu-Silicium build complete"
+    echo "    Android boot image: $UEFI_IMAGE"
+    echo "    Device tree:        $UEFI_DTB"
+    echo "    Firmware artifacts: $OUT/uefi/"
 }
 
 prepare_fedora_repos() {
@@ -304,7 +342,7 @@ build_rootfs() {
     require_commands dnf5 mount umount mountpoint mkfs.btrfs mkfs.vfat \
         mcopy mmd sfdisk uuidgen numfmt cpio gzip tar \
         sha256sum blkid openssl chroot id depmod find mknod dd stat \
-        awk sed grep cp chown truncate qemu-aarch64-static
+        awk sed grep cp chown truncate qemu-aarch64-static img2simg
 
     rootfs="$PROJECT_DIR/rootfs"
     local esp="$PROJECT_DIR/esp"
@@ -322,6 +360,7 @@ build_rootfs() {
     local dnf_repos_dir="$BUILD/dnf-repos"
     local dnf_cache="$PROJECT_DIR/.cache/dnf"
     local dnf_log_dir="$PROJECT_DIR/logs/dnf"
+    local uefi_dtb="$OUT/beyond1lte.dtb"
 
     if [[ ! -s "$kernel_release_dir/boot/vmlinuz" || \
           ! -s "$kernel_release_dir/kernelrelease" || \
@@ -330,6 +369,12 @@ build_rootfs() {
         exit 1
     fi
     kernel_release="$(cat "$kernel_release_dir/kernelrelease")"
+
+    if [[ ! -s "$uefi_dtb" ]]; then
+        echo "Mu-Silicium DTB is missing." >&2
+        echo "Run './build.sh uefi' first, or use './build.sh all'." >&2
+        exit 1
+    fi
 
     mkdir -p "$OUT" "$BUILD" "$dnf_cache/system" "$dnf_cache/packages" \
         "$dnf_log_dir"
@@ -345,7 +390,7 @@ build_rootfs() {
     rm -rf --one-file-system "$rootfs" "$esp" "$initrd_pkgs" "$initrd_root"
     mkdir -p "$rootfs" "$esp/EFI/BOOT" "$esp/EFI/systemd" \
         "$esp/loader/entries" "$esp/dtbs" "$initrd_pkgs" "$initrd_root"
-    rm -f "$root_image" "$esp_image" "$disk_image"
+    rm -f "$root_image" "$esp_image" "$disk_image" "$disk_image.simg"
 
     local dnf_common_args=(
         --setopt=reposdir="$dnf_repos_dir"
@@ -433,6 +478,9 @@ chown root:root "$rootfs"
     install -d "$rootfs/boot" "$rootfs/lib/modules" "$esp/dtbs"
     install -m 0644 "$kernel_release_dir/boot/vmlinuz" "$esp/vmlinuz"
     cp -a "$kernel_release_dir/boot/dtbs/." "$esp/dtbs/"
+
+    echo "==> Installing Mu-Silicium device tree onto ESP"
+    install -m 0644 "$uefi_dtb" "$esp/beyond1lte.dtb"
     cp -a "$kernel_release_dir/lib/modules/." "$rootfs/lib/modules/"
     install -m 0644 "$kernel_release_dir/boot/config-$kernel_release" \
         "$rootfs/boot/config-$kernel_release"
@@ -685,6 +733,14 @@ EOF_GPT
     echo "    GPT image:    $disk_image"
     echo
     sfdisk --dump --sector-size "$SECTOR_SIZE" "$disk_image"
+
+    echo
+    echo "==> Converting GPT image to Android sparse image"
+    img2simg "$disk_image" "$disk_image.simg"
+
+    echo "==> Sparse image created"
+    echo "    Raw image:    $disk_image"
+    echo "    Sparse image: $disk_image.simg"
 }
 
 fix_permissions() {
@@ -703,7 +759,6 @@ fix_permissions() {
         fi
     done
 
-    # Only chown rootfs/esp if nothing under them is still mounted
     local dir
     for dir in "$PROJECT_DIR/rootfs" "$PROJECT_DIR/esp"; do
         if [[ -e "$dir" ]] && ! findmnt -rn -R "$dir" >/dev/null 2>&1; then
@@ -716,15 +771,18 @@ case "$TARGET" in
     kernel)
         build_kernel
         ;;
-    u-boot)
-        build_uboot
+
+    uefi)
+        build_uefi
         ;;
+
     rootfs)
         build_rootfs
         ;;
+
     all)
         build_kernel
-        build_uboot
+        build_uefi
         build_rootfs
         ;;
 esac
