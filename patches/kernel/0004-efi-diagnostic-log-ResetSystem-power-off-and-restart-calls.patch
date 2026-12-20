@@ -1,0 +1,89 @@
+From: Samsung S10 investigation <vibe@mistral.ai>
+Subject: [PATCH kernel 3/3] efi: diagnostic log of ResetSystem power-off and
+ restart calls
+
+DIAGNOSTIC ONLY - log-only instrumentation; the reset/power-off calls
+and their arguments are unchanged.
+
+On arm64, when Linux is booted through EFI (Mu-Silicium),
+efi_poweroff_required() returns true whenever runtime services are
+available (arch/arm64/kernel/efi.c), so efi_shutdown_init() registers
+efi_power_off() at SYS_OFF_PRIO_FIRMWARE + 1 - far above the
+syscon-poweroff handler (SYS_OFF_PRIO_DEFAULT). Under Mu-Silicium the
+Linux power-off therefore executes Mu's board ResetSystemLib in the
+post-ExitBootServices runtime context (after the virtual address map
+install), NOT the DT syscon-poweroff write that runs under U-Boot.
+
+This patch logs, at KERN_EMERG:
+
+  * efi: power-off via ResetSystem(EFI_RESET_SHUTDOWN)
+      - confirms that the firmware power-off path was taken instead of
+        syscon-poweroff. If this line is absent during a power-off,
+        syscon-poweroff ran (EFI runtime services unavailable).
+  * efi: ResetSystem(EFI_RESET_SHUTDOWN) returned
+      - printed only if the firmware call returns. Together with the
+        syscon-poweroff diagnostic patch (kernel 0002) this
+        distinguishes three cases:
+          a) no "power-off" line: syscon-poweroff handled the power off
+             (EFI path not registered).
+          b) "power-off" but no "returned" and the machine dies:
+             firmware ResetSystem executed and did not return; the
+             subsequent reboot (if any) originates after the PS_HOLD
+             clear - point at the PMIC / firmware state.
+          c) "power-off" AND "returned": the runtime ResetSystem call
+             failed or was recovered (e.g. fault handling); the kernel
+             continued into the remaining power-off handlers.
+  * efi: reboot via ResetSystem(<mode>)
+      - a kernel-side restart (reboot syscall, panic emergency_restart)
+        that reaches the EFI restart path. Its presence before an
+        unexpected reboot would prove the reboot was a deliberate
+        kernel restart (e.g. a panic during the shutdown sequence)
+        rather than a PMIC/firmware-initiated reset.
+
+These EMERG lines add negligible time before the shutdown call and do
+not alter the shutdown sequence.
+
+Depends on nothing; composes with the syscon-poweroff diagnostic patch
+(kernel 0002).
+
+Signed-off-by: Samsung S10 investigation <vibe@mistral.ai>
+---
+ drivers/firmware/efi/reboot.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/drivers/firmware/efi/reboot.c b/drivers/firmware/efi/reboot.c
+--- a/drivers/firmware/efi/reboot.c
++++ b/drivers/firmware/efi/reboot.c
+@@ -34,6 +34,13 @@
+ 	if (efi_reboot_quirk_mode != -1)
+ 		efi_mode = efi_reboot_quirk_mode;
+ 
++	/* B2L diagnostic: a kernel-side restart (reboot syscall, panic
++	 * fallback) that reaches ResetSystem() would produce this line
++	 * before the reset; useful to distinguish an intended kernel
++	 * restart from an unexpected firmware/PMIC reset.
++	 */
++	pr_emerg("efi: reboot via ResetSystem(%s)\n", str[efi_mode]);
++
+ 	if (efi_capsule_pending(&cap_reset_mode)) {
+ 		if (efi_mode != cap_reset_mode)
+ 			printk(KERN_CRIT "efi: %s reset requested but pending "
+@@ -53,8 +60,18 @@
+ 
+ static int efi_power_off(struct sys_off_data *data)
+ {
++	/* B2L diagnostic: record that the EFI power-off handler was chosen
++	 * over the DT power-off handler (e.g. syscon-poweroff), and whether
++	 * the firmware ResetSystem() call returns. A "returned" line means
++	 * the firmware shutdown path did not terminate the machine, so any
++	 * later behaviour comes from the remaining power-off handlers.
++	 */
++	pr_emerg("efi: power-off via ResetSystem(EFI_RESET_SHUTDOWN)\n");
++
+ 	efi.reset_system(EFI_RESET_SHUTDOWN, EFI_SUCCESS, 0, NULL);
+ 
++	pr_emerg("efi: ResetSystem(EFI_RESET_SHUTDOWN) returned\n");
++
+ 	return NOTIFY_DONE;
+ }
+ 

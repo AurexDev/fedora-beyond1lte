@@ -1,0 +1,138 @@
+From: Samsung S10 investigation <vibe@mistral.ai>
+Subject: [PATCH kernel 1/2] efi/libstub: diagnostic trace of the ARM64 EFI KASLR
+ path
+
+DIAGNOSTIC ONLY - logging only, no functional change.
+
+Linux on beyond1lte boots through Mu-Silicium UEFI only with "nokaslr".
+There are no runtime logs showing which stage of the ARM64 EFI KASLR path
+fails, so this patch traces the decision points of the EFI stub:
+
+  * efi_kaslr_get_phys_seed(): whether EFI_RNG_PROTOCOL returned a seed,
+    or KASLR was disabled/fixed by the loader (no seed value is logged).
+  * efi_kaslr_relocate_kernel(): original image address, allocation size,
+    minimum alignment, whether physical KASLR proceeded, the address
+    selected by efi_random_alloc(), whether the in-place fallback was
+    taken, and the final relocation address.
+  * efi_random_alloc(): every memory-map region that supplies candidate
+    slots, with its physical range and slot count.
+
+All output goes through the stub's own efi_info()/efi_warn() console, so
+it is visible before any kernel console is up (and, e.g., over the EFI
+serial/console used by Mu-Silicium).
+
+Interpretation guide:
+
+  * Compare the candidate regions with the six DTB /memory banks. If a
+    candidate region overlaps 0xbab00000-0xc0000000 or
+    0xe0000000-0xe1900000, the firmware advertised non-RAM as
+    conventional memory (see the Mu-Silicium MemoryMapLib patch).
+  * "selected 0x..." inside such a region means the kernel was copied
+    into a hole, which would corrupt the image.
+  * If efi_random_alloc() fails and the in-place path is taken, physical
+    KASLR is effectively bypassed and the failure must be looked for in
+    the virtual KASLR / early-mapping stage instead.
+
+Virtual KASLR (kaslr_early_init(), arch/arm64/kernel/pi/kaslr_early.c)
+runs before any console exists and cannot be traced from the stub; to
+observe it, boot with "earlycon loglevel=8" in the command line and check
+the final kernel virtual base (e.g. from /proc/iomem or _text in
+kallsyms).
+
+Signed-off-by: Samsung S10 investigation <vibe@mistral.ai>
+---
+ drivers/firmware/efi/libstub/kaslr.c       | 23 +++++++++++++++++--
+ drivers/firmware/efi/libstub/randomalloc.c |  7 +++++++
+ 2 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/firmware/efi/libstub/kaslr.c b/drivers/firmware/efi/libstub/kaslr.c
+index 4bc963e..5dd03d9 100644
+--- a/drivers/firmware/efi/libstub/kaslr.c
++++ b/drivers/firmware/efi/libstub/kaslr.c
+@@ -35,8 +35,11 @@ u32 efi_kaslr_get_phys_seed(efi_handle_t image_handle)
+ 
+ 		status = efi_get_random_bytes(sizeof(phys_seed),
+ 					      (u8 *)&phys_seed);
+-		if (status == EFI_SUCCESS)
++		if (status == EFI_SUCCESS) {
++			/* B2L diagnostic: do not log the seed value itself. */
++			efi_info("KASLR: physical randomization enabled (seed obtained via EFI_RNG_PROTOCOL)\n");
+ 			return phys_seed;
++		}
+ 
+ 		if (status == EFI_NOT_FOUND)
+ 			efi_info("EFI_RNG_PROTOCOL unavailable\n");
+@@ -110,6 +113,12 @@ efi_status_t efi_kaslr_relocate_kernel(unsigned long *image_addr,
+ 	efi_status_t status;
+ 	u64 min_kimg_align = efi_get_kimg_min_align();
+ 
++	/* B2L diagnostic: placement decisions only, no seed values. */
++	efi_info("KASLR: image 0x%lx memsize 0x%lx align 0x%llx phys_seed %s\n",
++		 *image_addr, kernel_memsize, min_kimg_align,
++		 (IS_ENABLED(CONFIG_RANDOMIZE_BASE) && phys_seed != 0) ?
++			"present" : "absent");
++
+ 	if (IS_ENABLED(CONFIG_RANDOMIZE_BASE) && phys_seed != 0) {
+ 		/*
+ 		 * If KASLR is enabled, and we have some randomness available,
+@@ -120,6 +129,9 @@ efi_status_t efi_kaslr_relocate_kernel(unsigned long *image_addr,
+ 					  EFI_LOADER_CODE, 0, EFI_ALLOC_LIMIT);
+ 		if (status != EFI_SUCCESS)
+ 			efi_warn("efi_random_alloc() failed: 0x%lx\n", status);
++		else
++			efi_info("KASLR: efi_random_alloc() selected 0x%lx\n",
++				 *reserve_addr);
+ 	} else {
+ 		status = EFI_OUT_OF_RESOURCES;
+ 	}
+@@ -133,10 +145,13 @@ efi_status_t efi_kaslr_relocate_kernel(unsigned long *image_addr,
+ 			 * Just execute from wherever we were loaded by the
+ 			 * UEFI PE/COFF loader if the placement is suitable.
+ 			 */
++			efi_info("KASLR: no relocation, executing in place at 0x%lx\n",
++				 *image_addr);
+ 			*reserve_size = 0;
+ 			return EFI_SUCCESS;
+ 		}
+ 
++		efi_info("KASLR: falling back to non-random allocation\n");
+ 		status = efi_allocate_pages_aligned(*reserve_size, reserve_addr,
+ 						    ULONG_MAX, min_kimg_align,
+ 						    EFI_LOADER_CODE);
+@@ -146,6 +161,9 @@ efi_status_t efi_kaslr_relocate_kernel(unsigned long *image_addr,
+ 			*reserve_size = 0;
+ 			return status;
+ 		}
++
++		efi_info("KASLR: fallback allocation selected 0x%lx\n",
++			 *reserve_addr);
+ 	}
+ 
+ 	memcpy((void *)*reserve_addr, (void *)*image_addr, kernel_size);
+@@ -153,5 +171,8 @@ efi_status_t efi_kaslr_relocate_kernel(unsigned long *image_addr,
+ 	efi_icache_sync(*image_addr, *image_addr + kernel_codesize);
+ 	efi_remap_image(*image_addr, *reserve_size, kernel_codesize);
+ 
++	efi_info("KASLR: kernel relocated to 0x%lx (size 0x%lx)\n",
++		 *image_addr, kernel_memsize);
++
+ 	return status;
+ }
+diff --git a/drivers/firmware/efi/libstub/randomalloc.c b/drivers/firmware/efi/libstub/randomalloc.c
+index fd80b2f..5057909 100644
+--- a/drivers/firmware/efi/libstub/randomalloc.c
++++ b/drivers/firmware/efi/libstub/randomalloc.c
+@@ -92,6 +92,13 @@ efi_status_t efi_random_alloc(unsigned long size,
+ 		total_slots += slots;
+ 		if (md->attribute & EFI_MEMORY_MORE_RELIABLE)
+ 			total_mirrored_slots += slots;
++
++		/* B2L diagnostic: list the regions KASLR may pick from. */
++		if (slots > 0)
++			efi_info("KASLR: candidate region 0x%llx-0x%llx (%lu slots)\n",
++				 md->phys_addr,
++				 md->phys_addr + md->num_pages * EFI_PAGE_SIZE,
++				 slots);
+ 	}
+ 
+ 	/* consider only mirrored slots for randomization if any exist */

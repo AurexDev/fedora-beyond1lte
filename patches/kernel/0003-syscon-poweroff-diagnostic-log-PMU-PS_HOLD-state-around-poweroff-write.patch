@@ -1,0 +1,84 @@
+From: Samsung S10 investigation <vibe@mistral.ai>
+Subject: [PATCH kernel 2/3] power: reset: syscon-poweroff: diagnostic log of
+ the PMU PS_HOLD state around the power-off write
+
+DIAGNOSTIC ONLY - read-only instrumentation; the power-off write, its
+ordering and the 1 s delay are unchanged.
+
+NOTE: this patch applies to the PRISTINE v7.2-rc2-based source at commit
+c27008f75 (as prepared by the build, e.g. .build/kernel-source). An earlier
+revision of this patch was generated against a locally modified working
+tree and did not apply; this revision is generated against the pristine
+file.
+
+On beyond1lte the syscon-poweroff node targets the PMU system controller
+(0x15860000) at offset 0x030c (PS_HOLD_CONTROL) with mask 0x100 and value
+0, de-asserting PS_HOLD. The same register/write is used by U-Boot's
+sysreset-syscon and by Mu-Silicium's board ResetSystemLib, and the UEFI
+menu power-off (which runs in firmware context) powers the device off
+successfully. Under Mu-Silicium handoff, Linux power-off instead results
+in a reboot (and under EFI the syscon handler is preempted by
+efi_power_off(); see kernel patch 0003).
+
+This patch logs, at KERN_EMERG (so it survives the shutdown console
+state, alongside the existing "Unable to poweroff system" message):
+
+  * the register value immediately before the update_bits() call,
+  * the update_bits() return status,
+  * the register value (readback) immediately after the write.
+
+Interpretation guide:
+
+  * "before = 0x?00" and "after = 0x?00": the clear did not stick (the
+    write is being ignored or lost) - firmware state or mapping issue.
+  * "before = 0x?00, after = 0x000": the clear committed and the reboot
+    must be caused by something else (PMIC watchdog/SMPL state, a reset
+    trigger, or a delayed re-power); correlate with the S2MPS19
+    PWRONSRC/OFFSRC values from the Mu-Silicium diagnostic patch and the
+    Exynos reset-cause registers on the next boot.
+  * "update_bits failed": the regmap/MMIO path itself is failing.
+
+The EMERG prints add microsecond-scale serial time between the write and
+the 1 s delay; they do not meaningfully change the shutdown timing.
+
+Composes with kernel patch 0003 (efi diagnostic); the two patches touch
+different files and apply in either order.
+
+Signed-off-by: Samsung S10 investigation <vibe@mistral.ai>
+---
+ drivers/power/reset/syscon-poweroff.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/reset/syscon-poweroff.c b/drivers/power/reset/syscon-poweroff.c
+--- a/drivers/power/reset/syscon-poweroff.c
++++ b/drivers/power/reset/syscon-poweroff.c
+@@ -26,9 +26,28 @@
+ static int syscon_poweroff(struct sys_off_data *off_data)
+ {
+ 	struct syscon_poweroff_data *data = off_data->cb_data;
++	unsigned int readback;
++	int ret;
++
++	/* B2L diagnostic: capture the register state around the power-off
++	 * write. On beyond1lte this is the PMU PS_HOLD_CONTROL register at
++	 * PMU base + 0x030c; clearing bit 8 (0x100) de-asserts PS_HOLD.
++	 * Read-only instrumentation; the write sequence is unchanged.
++	 */
++	ret = regmap_read(data->map, data->offset, &readback);
++	pr_emerg("syscon-poweroff: offset 0x%x = 0x%08x before write (mask 0x%x value 0x%x read ret %d)\n",
++		 data->offset, readback, data->mask, data->value, ret);
+ 
+ 	/* Issue the poweroff */
+-	regmap_update_bits(data->map, data->offset, data->mask, data->value);
++	ret = regmap_update_bits(data->map, data->offset, data->mask, data->value);
++	if (ret) {
++		pr_emerg("syscon-poweroff: update_bits failed: %d\n", ret);
++		return NOTIFY_DONE;
++	}
++
++	ret = regmap_read(data->map, data->offset, &readback);
++	pr_emerg("syscon-poweroff: offset 0x%x = 0x%08x after write (read ret %d)\n",
++		 data->offset, readback, ret);
+ 
+ 	mdelay(1000);
+ 

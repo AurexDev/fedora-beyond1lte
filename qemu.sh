@@ -7,8 +7,8 @@ exec qemu-system-aarch64 \
   -bios /usr/share/edk2/aarch64/QEMU_EFI.fd \
   -drive if=none,id=disk,file=out/fedora-aarch64-4kn.img,format=raw,cache=unsafe \
   -device virtio-blk-pci,drive=disk,logical_block_size=4096,physical_block_size=4096 \
-  -device virtio-gpu-gl-pci,xres=1280,yres=720 \
+  -device virtio-gpu-pci,xres=1280,yres=720 \
   -device qemu-xhci -device usb-kbd -device usb-tablet \
   -nic user,hostfwd=tcp::2222-:22 \
-  -display gtk,gl=on \
+  -display gtk,gl=off \
   -serial stdio -monitor none

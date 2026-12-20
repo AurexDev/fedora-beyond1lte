@@ -2,10 +2,15 @@ name: Build Fedora ARM64
 
 on:
   push:
-    branches: ["**"]
+    branches:
+      - "**"
+
   pull_request:
+
   schedule:
-    - cron: "0 0 */7 * *"
+    - cron: "17 4 * * 0"
+      timezone: "Europe/Warsaw"
+
   workflow_dispatch:
     inputs:
       target:
@@ -26,15 +31,27 @@ jobs:
   build:
     name: Build ${{ inputs.target || 'all' }}
     runs-on: ubuntu-latest
+
     container:
       image: fedora:45
       options: --privileged
 
     timeout-minutes: 360
 
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      FEDORA_RELEASE: "45"
+      JOBS: "2"
+      BUILD_TARGET: ${{ inputs.target || 'all' }}
+
     steps:
       - name: Install dependencies
         run: |
+          set -euxo pipefail
+
           dnf5 install -y \
             sudo \
             git \
@@ -49,6 +66,7 @@ jobs:
             bc \
             bison \
             flex \
+            openssl \
             openssl-devel \
             elfutils-libelf-devel \
             ncurses-devel \
@@ -67,59 +85,153 @@ jobs:
             mtools \
             util-linux \
             qemu-user-static-aarch64 \
-            wget \
-            curl \
-            tar \
-            gzip \
-            unzip \
+            android-tools \
+            dnf5 \
+            gawk \
+            grep \
+            sed \
             findutils \
             coreutils \
             shadow-utils \
             procps-ng \
-            which
+            which \
+            wget \
+            curl \
+            tar \
+            gzip \
+            unzip
 
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Verify dependencies
+      - name: Verify all build dependencies
         run: |
-          set -eux
-          for cmd in \
-            git make clang ld.lld llvm-ar llvm-nm \
-            llvm-objcopy llvm-objdump llvm-readelf llvm-strip \
-            bc bison flex pahole sha256sum tar depmod \
-            aarch64-linux-gnu-gcc \
-            qemu-aarch64-static \
-            mkfs.btrfs mkfs.vfat \
-            mcopy mmd sfdisk uuidgen \
-            chroot mount umount mountpoint \
-            mkbootimg; do
-            command -v "$cmd"
+          set -euxo pipefail
+
+          commands=(
+            # Kernel
+            git
+            make
+            clang
+            ld.lld
+            llvm-ar
+            llvm-nm
+            llvm-objcopy
+            llvm-objdump
+            llvm-readelf
+            llvm-strip
+            bc
+            bison
+            flex
+            pahole
+            sha256sum
+            tar
+            depmod
+            aarch64-linux-gnu-gcc
+
+            # U-Boot
+            mkbootimg
+
+            # Root filesystem
+            dnf5
+            mount
+            umount
+            mountpoint
+            mkfs.btrfs
+            mkfs.vfat
+            mcopy
+            mmd
+            sfdisk
+            uuidgen
+            numfmt
+            cpio
+            gzip
+            blkid
+            openssl
+            chroot
+            id
+            find
+            mknod
+            dd
+            stat
+            awk
+            sed
+            grep
+            cp
+            chown
+            truncate
+            qemu-aarch64-static
+          )
+
+          missing=()
+
+          for cmd in "${commands[@]}"; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+              echo "::error::Missing dependency: $cmd"
+              missing+=("$cmd")
+            else
+              printf 'OK: %-28s %s\n' "$cmd" "$(command -v "$cmd")"
+            fi
           done
+
+          if ((${#missing[@]})); then
+            echo "::error::Missing ${#missing[@]} dependencies"
+            exit 1
+          fi
+
+          echo "All build dependencies are installed."
 
       - name: Prepare build
         run: |
+          set -euxo pipefail
           chmod +x build.sh
           mkdir -p out logs
 
       - name: Build
-        env:
-          BUILD_TARGET: ${{ inputs.target || 'all' }}
-          JOBS: 2
         run: |
-          sudo ./build.sh "$BUILD_TARGET"
+          set -euxo pipefail
+
+          case "$BUILD_TARGET" in
+            all)
+              sudo ./build.sh all
+              ;;
+
+            kernel)
+              sudo ./build.sh kernel
+              ;;
+
+            u-boot)
+              sudo ./build.sh u-boot
+              ;;
+
+            rootfs)
+              # Rootfs requires kernel artifacts.
+              sudo ./build.sh kernel
+              sudo ./build.sh rootfs
+              ;;
+
+            *)
+              echo "::error::Invalid build target: $BUILD_TARGET"
+              exit 1
+              ;;
+          esac
 
       - name: Generate checksums
         if: success()
         run: |
+          set -euxo pipefail
+
           cd out
+
           find . -maxdepth 1 -type f \
             ! -name SHA256SUMS \
-            -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+            -print0 |
+            sort -z |
+            xargs -0 -r sha256sum > SHA256SUMS
 
       - name: Upload build artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fedora-beyond1lte-${{ github.sha }}
           path: |
