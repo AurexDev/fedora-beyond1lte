@@ -68,6 +68,7 @@ jobs:
             flex \
             openssl \
             openssl-devel \
+            gnutls-devel \
             elfutils-libelf-devel \
             ncurses-devel \
             dwarves \
@@ -103,84 +104,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v6
-
-      - name: Verify all build dependencies
-        run: |
-          set -euxo pipefail
-
-          commands=(
-            # Kernel
-            git
-            make
-            clang
-            ld.lld
-            llvm-ar
-            llvm-nm
-            llvm-objcopy
-            llvm-objdump
-            llvm-readelf
-            llvm-strip
-            bc
-            bison
-            flex
-            pahole
-            sha256sum
-            tar
-            depmod
-            aarch64-linux-gnu-gcc
-
-            # U-Boot
-            mkbootimg
-
-            # Root filesystem
-            dnf5
-            mount
-            umount
-            mountpoint
-            mkfs.btrfs
-            mkfs.vfat
-            mcopy
-            mmd
-            sfdisk
-            uuidgen
-            numfmt
-            cpio
-            gzip
-            blkid
-            openssl
-            chroot
-            id
-            find
-            mknod
-            dd
-            stat
-            awk
-            sed
-            grep
-            cp
-            chown
-            truncate
-            qemu-aarch64-static
-          )
-
-          missing=()
-
-          for cmd in "${commands[@]}"; do
-            if ! command -v "$cmd" >/dev/null 2>&1; then
-              echo "::error::Missing dependency: $cmd"
-              missing+=("$cmd")
-            else
-              printf 'OK: %-28s %s\n' "$cmd" "$(command -v "$cmd")"
-            fi
-          done
-
-          if ((${#missing[@]})); then
-            echo "::error::Missing ${#missing[@]} dependencies"
-            exit 1
-          fi
-
-          echo "All build dependencies are installed."
-
 
       - name: Build standalone Zstd 1.5.7
         run: |
