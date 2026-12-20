@@ -17,7 +17,7 @@ Optionally, testing the built image via QEMU is possible:
 ```
 
 ## Flashing
-### This erases ALL of your data Android /data
+### This erases ALL of your android data
 
 Flashing can be done via a standard AOSP recovery, by using the fastbootd mode:
 ```bash
