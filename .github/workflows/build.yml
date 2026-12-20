@@ -181,6 +181,33 @@ jobs:
 
           echo "All build dependencies are installed."
 
+
+      - name: Build standalone Zstd 1.5.7
+        run: |
+          set -euxo pipefail
+
+          git clone \
+            --depth 1 \
+            --branch v1.5.7 \
+            https://github.com/facebook/zstd.git \
+            /tmp/zstd
+
+          make -C /tmp/zstd -j"$(nproc)" zstd
+
+          install -m755 /tmp/zstd/zstd /usr/local/bin/zstd
+
+          # Confirm the expected version.
+          zstd --version
+          zstd --version | grep -q 'v1.5.7'
+
+          # Ensure it does not load Fedora's shared libzstd.
+          if ldd /usr/local/bin/zstd | grep -q 'libzstd'; then
+            echo "::error::Zstd is dynamically linked against libzstd"
+            exit 1
+          fi
+
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+
       - name: Prepare build
         run: |
           set -euxo pipefail
