@@ -36,12 +36,12 @@ sudo passwd user
 ## What works
 - Display
 - Touchscreen
+- Brightness
 - Wi-Fi
 - GPU acceleration (With some visual artifacts)
 - Haptics
 
 ## What does not work
-- Landscape mode
 - SELinux (enforcing=0)
 - Front & back camera
 - Sensors

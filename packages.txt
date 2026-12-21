@@ -1,6 +1,8 @@
 # Fedora ARM64 target rootfs packages.
 bash
 coreutils
+file
+nano
 dnf5
 systemd
 chrony

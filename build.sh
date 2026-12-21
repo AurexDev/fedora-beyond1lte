@@ -71,11 +71,13 @@ require_commands() {
 prepare_source() {
     local repo="$1" rev="$2" dest="$3" patch_dir="$4"
     local stamp="$dest.stamp" want patch
+    local snapshot="" path old_hash old_mtime
     local -a patches
 
     shopt -s nullglob
     patches=("$patch_dir"/*.patch)
     shopt -u nullglob
+
     if ((${#patches[@]} == 0)); then
         echo "No patches found in $patch_dir" >&2
         exit 1
@@ -86,6 +88,20 @@ prepare_source() {
     if [[ -d "$dest/.git" && -f "$stamp" && "$(<"$stamp")" == "$want" ]]; then
         echo "==> $(basename "$dest") is up to date, leaving it untouched"
         return 0
+    fi
+
+    # Snapshot hashes and timestamps before resetting the source tree.
+    if [[ -d "$dest/.git" ]]; then
+        snapshot="$(mktemp "$BUILD/source-mtimes.XXXXXX")"
+
+        while IFS= read -r -d '' path; do
+            [[ -f "$dest/$path" && ! -L "$dest/$path" ]] || continue
+
+            printf '%s\0%s\0%s\0' \
+                "$path" \
+                "$(git -C "$dest" hash-object -- "$path")" \
+                "$(stat -c '%y' -- "$dest/$path")" >> "$snapshot"
+        done < <(git -C "$dest" ls-files -z)
     fi
 
     if [[ ! -d "$dest/.git" ]]; then
@@ -108,6 +124,22 @@ prepare_source() {
             exit 1
         }
     done
+
+    # Restore timestamps for files whose contents did not change.
+    if [[ -n "$snapshot" ]]; then
+        while IFS= read -r -d '' path &&
+              IFS= read -r -d '' old_hash &&
+              IFS= read -r -d '' old_mtime; do
+
+            [[ -f "$dest/$path" && ! -L "$dest/$path" ]] || continue
+
+            if [[ "$(git -C "$dest" hash-object -- "$path")" == "$old_hash" ]]; then
+                touch -d "$old_mtime" -- "$dest/$path"
+            fi
+        done < "$snapshot"
+
+        rm -f "$snapshot"
+    fi
 
     printf '%s\n' "$want" > "$stamp"
 }
@@ -390,7 +422,7 @@ build_rootfs() {
     rm -rf --one-file-system "$rootfs" "$esp" "$initrd_pkgs" "$initrd_root"
     mkdir -p "$rootfs" "$esp/EFI/BOOT" "$esp/EFI/systemd" \
         "$esp/loader/entries" "$esp/dtbs" "$initrd_pkgs" "$initrd_root"
-    rm -f "$root_image" "$esp_image" "$disk_image" "$disk_image.simg"
+    rm -f "$root_image" "$esp_image" "$disk_image" "${disk_image%.img}.simg"
 
     local dnf_common_args=(
         --setopt=reposdir="$dnf_repos_dir"
@@ -442,7 +474,6 @@ build_rootfs() {
         done
         set -e
     }
-    trap cleanup_mounts EXIT INT TERM
 
     echo "==> Preparing Fedora $FEDORA_RELEASE ARM64 rootfs"
     mkdir -p "$rootfs"/{proc,sys,dev,run} "$rootfs/etc"
@@ -566,7 +597,6 @@ EOF_PHOSH
     ln -sf /usr/share/zoneinfo/Etc/UTC "$rootfs/etc/localtime"
 
     cleanup_mounts
-    trap - EXIT
 
     root_fs_uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
     root_partuuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
@@ -736,11 +766,12 @@ EOF_GPT
 
     echo
     echo "==> Converting GPT image to Android sparse image"
-    img2simg "$disk_image" "$disk_image.simg"
+    local sparse_image="${disk_image%.img}.simg"
+    img2simg "$disk_image" "$sparse_image"
 
     echo "==> Sparse image created"
     echo "    Raw image:    $disk_image"
-    echo "    Sparse image: $disk_image.simg"
+    echo "    Sparse image: $sparse_image"
 }
 
 fix_permissions() {
@@ -767,6 +798,39 @@ fix_permissions() {
     done
 }
 
+
+cleanup() {
+    local status=$?
+
+    # Prevent recursive cleanup.
+    trap - EXIT INT TERM
+
+    # Unmount any remaining rootfs mounts.
+    if [[ -d "$PROJECT_DIR/rootfs" ]]; then
+        local target
+        for target in run dev sys proc; do
+            if mountpoint -q "$PROJECT_DIR/rootfs/$target"; then
+                umount -R "$PROJECT_DIR/rootfs/$target" || {
+                    echo "WARNING: Failed to unmount rootfs/$target" >&2
+                    status=1
+                }
+            fi
+        done
+    fi
+
+    # Restore ownership even when the build fails or is interrupted.
+    fix_permissions || {
+        echo "WARNING: Failed to restore ownership" >&2
+        status=1
+    }
+
+    exit "$status"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 case "$TARGET" in
     kernel)
         build_kernel
@@ -786,5 +850,3 @@ case "$TARGET" in
         build_rootfs
         ;;
 esac
-
-fix_permissions
