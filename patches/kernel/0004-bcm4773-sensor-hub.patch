@@ -1,0 +1,2770 @@
+diff --git a/drivers/clk/samsung/clk-exynos9820.c b/drivers/clk/samsung/clk-exynos9820.c
+index 8e5e014e5..5f993da57 100644
+--- a/drivers/clk/samsung/clk-exynos9820.c
++++ b/drivers/clk/samsung/clk-exynos9820.c
+@@ -787,10 +787,15 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
+ #define CLK_CON_DIV_DIV_CLK_PERIC1_UART_BT			0x1814
+ #define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_IPCLK	0x2098
+ #define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_PCLK	0x209c
++#define PLL_CON0_MUX_CLKCMU_PERIC1_USI16_USER			0x02a0
++#define CLK_CON_DIV_DIV_CLK_PERIC1_USI16			0x1830
++#define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_USI16_IPCLKPORT_I_IPCLK	0x2108
++#define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_USI16_IPCLKPORT_I_PCLK	0x210c
+ 
+ static const unsigned long peric1_clk_regs[] __initconst = {
+ 	PERIC1_CMU_PERIC1_CONTROLLER_OPTION,
+ 	0x0100, 0x01c0, 0x1814, 0x2098, 0x209c,
++	0x02a0, 0x1830, 0x2108, 0x210c,
+ };
+ 
+ /* List of parent clocks for muxes in CMU_PERIC1 */
+@@ -802,11 +807,15 @@ static const struct samsung_mux_clock peric1_mux_clks[] __initconst = {
+ 	    mout_peric1_bus_user_p, PLL_CON0_MUX_CLKCMU_PERIC1_BUS_USER, 4, 1),
+ 	MUX(CLK_MOUT_PERIC1_UART_BT_USER, "mout_peric1_uart_bt_user",
+ 	    mout_peric1_ip_user_p, PLL_CON0_MUX_CLKCMU_PERIC1_UART_BT_USER, 4, 1),
++	MUX(CLK_MOUT_PERIC1_USI16_USI_USER, "mout_peric1_usi16_usi_user",
++	    mout_peric1_ip_user_p, PLL_CON0_MUX_CLKCMU_PERIC1_USI16_USER, 4, 1),
+ };
+ 
+ static const struct samsung_div_clock peric1_div_clks[] __initconst = {
+ 	DIV(CLK_DOUT_PERIC1_UART_BT, "dout_peric1_uart_bt",
+ 	    "mout_peric1_uart_bt_user", CLK_CON_DIV_DIV_CLK_PERIC1_UART_BT, 0, 4),
++	DIV(CLK_DOUT_PERIC1_USI16_USI, "dout_peric1_usi16_usi",
++	    "mout_peric1_usi16_usi_user", CLK_CON_DIV_DIV_CLK_PERIC1_USI16, 0, 4),
+ };
+ 
+ static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
+@@ -817,6 +826,12 @@ static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
+ 	GATE(CLK_GOUT_PERIC1_UART_BT_PCLK, "gout_peric1_uart_bt_pclk",
+ 	     "mout_peric1_bus_user", CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_PCLK,
+ 	     21, 0, 0),
++	GATE(CLK_GOUT_PERIC1_USI16_USI_IPCLK, "gout_peric1_usi16_usi_ipclk",
++	     "dout_peric1_usi16_usi", CLK_CON_GAT_GOUT_BLK_PERIC1_UID_USI16_IPCLKPORT_I_IPCLK,
++	     21, CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_PERIC1_USI16_USI_PCLK, "gout_peric1_usi16_usi_pclk",
++	     "mout_peric1_bus_user", CLK_CON_GAT_GOUT_BLK_PERIC1_UID_USI16_IPCLKPORT_I_PCLK,
++	     21, 0, 0),
+ };
+ 
+ static const struct samsung_cmu_info peric1_cmu_info __initconst = {
+diff --git a/drivers/iio/common/Kconfig b/drivers/iio/common/Kconfig
+index 1ccb5ccf3..1384685ce 100644
+--- a/drivers/iio/common/Kconfig
++++ b/drivers/iio/common/Kconfig
+@@ -3,6 +3,7 @@
+ # IIO common modules
+ #
+ 
++source "drivers/iio/common/bcm4773/Kconfig"
+ source "drivers/iio/common/cros_ec_sensors/Kconfig"
+ source "drivers/iio/common/hid-sensors/Kconfig"
+ source "drivers/iio/common/inv_sensors/Kconfig"
+diff --git a/drivers/iio/common/Makefile b/drivers/iio/common/Makefile
+index d3e952239..20d8feb02 100644
+--- a/drivers/iio/common/Makefile
++++ b/drivers/iio/common/Makefile
+@@ -8,6 +8,7 @@
+ #
+ 
+ # When adding new entries keep the list in alphabetical order
++obj-$(CONFIG_IIO_BCM4773_SENSORHUB) += bcm4773/
+ obj-y += cros_ec_sensors/
+ obj-y += hid-sensors/
+ obj-y += inv_sensors/
+diff --git a/drivers/iio/common/bcm4773/Kconfig b/drivers/iio/common/bcm4773/Kconfig
+new file mode 100644
+index 000000000..0f9003d79
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/Kconfig
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config IIO_BCM4773_SENSORHUB
++	tristate "Broadcom BCM4773 sensor hub and LSM6DSO accelerometer"
++	depends on IIO && SPI && GPIOLIB && REGULATOR
++	select IIO_BUFFER
++	select IIO_KFIFO_BUF
++	help
++	  Support the Broadcom BCM4773 sensor hub connected over SPI and
++	  expose its ST LSM6DSO accelerometer through the IIO subsystem.
++	  The proprietary bcm_sensorhub_a1.bin firmware must be installed
++	  in the kernel firmware search path.
+diff --git a/drivers/iio/common/bcm4773/Makefile b/drivers/iio/common/bcm4773/Makefile
+new file mode 100644
+index 000000000..3ce7582f4
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0-only
++bcm4773_sensorhub-y := bcm4773_hub.o bcm4773_protocol.o bcm4773_lsm6dso.o
++obj-$(CONFIG_IIO_BCM4773_SENSORHUB) += bcm4773_sensorhub.o
+diff --git a/drivers/iio/common/bcm4773/bcm4773_hub.c b/drivers/iio/common/bcm4773/bcm4773_hub.c
+new file mode 100644
+index 000000000..a2a7b37f8
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/bcm4773_hub.c
+@@ -0,0 +1,475 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_irq.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
++
++#include "bcm4773_sensorhub.h"
++
++static void bcm4773_irq_work_func(struct work_struct *work)
++{
++	struct bcm4773_hub *hub =
++		container_of(work, struct bcm4773_hub, irq_work);
++	int ret;
++
++	if (hub->stopping || hub->suspended || !hub->ready)
++		return;
++	ret = bcm4773_hub_pump(hub);
++	if (ret)
++		dev_dbg(hub->dev, "bcm4773: RX pump: %d\n", ret);
++}
++
++static void bcm4773_poll_work_func(struct work_struct *work)
++{
++	struct bcm4773_hub *hub =
++		container_of(to_delayed_work(work), struct bcm4773_hub, poll_work);
++	u32 period;
++
++	if (hub->stopping || hub->suspended || !hub->ready)
++		return;
++	bcm4773_hub_pump(hub);
++	if (!hub->lsm6dso.buffer_enabled || !hub->lsm6dso.enabled ||
++	    !hub->lsm6dso.active)
++		return;
++	period = clamp_t(u32, hub->lsm6dso.period_ms, 20, 500);
++	schedule_delayed_work(&hub->poll_work, msecs_to_jiffies(period));
++}
++
++static irqreturn_t bcm4773_irq_handler(int irq, void *dev_id)
++{
++	struct bcm4773_hub *hub = dev_id;
++
++	if (hub->stopping || hub->suspended || !hub->ready)
++		return IRQ_HANDLED;
++	if (irq == hub->hub_irq && hub->hub_irq > 0) {
++		bcm4773_hub_timestamp_tick(hub);
++		gpiod_set_value_cansleep(hub->ap_sleep, 0);
++		udelay(10);
++		gpiod_set_value_cansleep(hub->ap_sleep, 1);
++	}
++	schedule_work(&hub->irq_work);
++	return IRQ_HANDLED;
++}
++
++static void bcm4773_reset_work_func(struct work_struct *work)
++{
++	struct bcm4773_hub *hub =
++		container_of(to_delayed_work(work), struct bcm4773_hub, reset_work);
++	const struct firmware *fw;
++	bool operational;
++	int ret;
++
++	if (hub->stopping || hub->suspended)
++		return;
++	mutex_lock(&hub->lsm6dso.config_lock);
++	mutex_lock(&hub->command_lock);
++	if (hub->stopping || hub->suspended)
++		goto out;
++	operational = hub->ready && hub->booted;
++	hub->ready = false;
++	cancel_work_sync(&hub->irq_work);
++	cancel_delayed_work_sync(&hub->poll_work);
++	mutex_lock(&hub->lsm6dso.lock);
++	hub->lsm6dso.active = false;
++	mutex_unlock(&hub->lsm6dso.lock);
++	if (operational) {
++		ret = bcm4773_ssp_command_locked(hub,
++						 BCM4773_SSP_AP_STATUS_SHUTDOWN, 0);
++		if (ret)
++			dev_warn(hub->dev, "bcm4773: shutdown request failed: %d\n",
++				 ret);
++	}
++	bcm4773_hub_shutdown(hub);
++	ret = request_firmware(&fw, BCM4773_FIRMWARE_NAME, hub->dev);
++	if (ret)
++		goto error;
++	if (hub->stopping || hub->suspended) {
++		release_firmware(fw);
++		goto out;
++	}
++	ret = bcm4773_hub_boot(hub, fw->data, fw->size);
++	release_firmware(fw);
++	if (ret)
++		goto error;
++	if (hub->stopping || hub->suspended)
++		goto out;
++	ret = bcm4773_hub_init_sensors(hub);
++	if (ret)
++		goto error;
++	ret = bcm4773_lsm6dso_restore(&hub->lsm6dso);
++	if (ret)
++		goto error;
++	hub->ready = true;
++	if (hub->lsm6dso.buffer_enabled && hub->lsm6dso.enabled &&
++	    hub->lsm6dso.active)
++		schedule_delayed_work(&hub->poll_work,
++				      msecs_to_jiffies(hub->lsm6dso.period_ms));
++	hub->reset_count = 0;
++	goto out;
++error:
++	dev_err(hub->dev, "bcm4773: reset failed: %d\n", ret);
++	if (!hub->stopping && !hub->suspended && hub->reset_count < 5) {
++		hub->reset_count++;
++		schedule_delayed_work(&hub->reset_work,
++				      msecs_to_jiffies(1000 * hub->reset_count));
++	}
++out:
++	mutex_unlock(&hub->command_lock);
++	mutex_unlock(&hub->lsm6dso.config_lock);
++}
++
++static void bcm4773_free_irqs(struct bcm4773_hub *hub)
++{
++	if (hub->host_irq_requested) {
++		free_irq(hub->host_irq, hub);
++		hub->host_irq_requested = false;
++	}
++	if (hub->hub_irq_requested) {
++		free_irq(hub->hub_irq, hub);
++		hub->hub_irq_requested = false;
++	}
++}
++
++static void bcm4773_request_irqs(struct bcm4773_hub *hub)
++{
++	struct device_node *np = hub->dev->of_node;
++	int ret;
++
++	hub->host_irq = of_irq_get_byname(np, "host-req");
++	if (hub->host_irq < 0 &&
++	    !of_property_present(np, "interrupts-extended") &&
++	    !of_property_present(np, "interrupts") && hub->spi->irq > 0)
++		hub->host_irq = hub->spi->irq;
++	if (hub->host_irq > 0) {
++		ret = request_threaded_irq(hub->host_irq, NULL,
++					   bcm4773_irq_handler,
++					   IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
++					   "bcm4773-host-req", hub);
++		if (ret)
++			dev_warn(hub->dev, "bcm4773: host IRQ unavailable: %d\n",
++				 ret);
++		else
++			hub->host_irq_requested = true;
++	}
++
++	hub->hub_irq = of_irq_get_byname(np, "shub-int");
++	if (hub->hub_irq > 0) {
++		ret = request_threaded_irq(hub->hub_irq, NULL,
++					   bcm4773_irq_handler,
++					   IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
++					   "bcm4773-shub-int", hub);
++		if (ret)
++			dev_warn(hub->dev, "bcm4773: hub IRQ unavailable: %d\n",
++				 ret);
++		else
++			hub->hub_irq_requested = true;
++	}
++}
++
++static void bcm4773_read_dt_u32(struct device_node *np, const char *name,
++				u32 default_value, u32 *value)
++{
++	u32 temporary;
++
++	*value = default_value;
++	if (!of_property_read_u32(np, name, &temporary))
++		*value = temporary;
++}
++
++int bcm4773_hub_init_sensors(struct bcm4773_hub *hub)
++{
++	u8 buf[8] = { };
++	u8 ap_info[2];
++	u8 positions[3];
++	u8 glass[1];
++	int ret;
++
++	ret = bcm4773_ssp_read_locked(hub, BCM4773_SSP_WHOAMI, 1, buf, 1);
++	if (ret < 0)
++		return ret;
++	if (ret != 1 || buf[0] != BCM4773_ROM_CHIP_ID) {
++		dev_err(hub->dev, "bcm4773: unexpected chip id %#x\n", buf[0]);
++		return -ENODEV;
++	}
++	hub->chip_id = buf[0];
++
++	ap_info[0] = hub->ap_type;
++	ap_info[1] = hub->ap_rev;
++	ret = bcm4773_ssp_write_locked(hub, BCM4773_SSP_AP_INFORMATION,
++				ap_info, sizeof(ap_info));
++	if (ret)
++		return ret;
++	positions[0] = hub->accel_position;
++	positions[1] = hub->accel_position;
++	positions[2] = hub->mag_position;
++	ret = bcm4773_ssp_write_locked(hub, BCM4773_SSP_SENSOR_FORMATION,
++				positions, sizeof(positions));
++	if (ret)
++		return ret;
++	glass[0] = hub->glass_type;
++	ret = bcm4773_ssp_write_locked(hub, BCM4773_SSP_GLASS_TYPE, glass,
++				sizeof(glass));
++	if (ret)
++		dev_warn(hub->dev, "bcm4773: glass type failed: %d\n", ret);
++
++	memset(buf, 0, sizeof(buf));
++	ret = bcm4773_ssp_read_locked(hub, BCM4773_SSP_SENSOR_SCANNING, 8,
++			       buf, sizeof(buf));
++	if (ret < 0)
++		return ret;
++	if (ret != 8)
++		return -EPROTO;
++	hub->sensor_mask = get_unaligned_le64(buf);
++	if (!hub->sensor_mask)
++		return -ENODEV;
++
++	memset(buf, 0, sizeof(buf));
++	ret = bcm4773_ssp_read_locked(hub, BCM4773_SSP_FIRMWARE_REV, 4, buf, 4);
++	if (ret < 0)
++		return ret;
++	if (ret != 4)
++		return -EPROTO;
++	hub->firmware_revision = get_unaligned_le32(buf);
++
++	hub->accel_range_g = 8;
++	memset(buf, 0, sizeof(buf));
++	ret = bcm4773_ssp_read_locked(hub, BCM4773_SSP_GET_ACCEL_RANGE, 1, buf, 1);
++	if (ret == 1 && (buf[0] == 2 || buf[0] == 4 || buf[0] == 8 ||
++			 buf[0] == 16))
++		hub->accel_range_g = buf[0];
++	else
++		dev_warn(hub->dev,
++			 "bcm4773: accelerometer range query failed; using 8 g\n");
++
++	dev_info(hub->dev,
++		 "bcm4773: chip %#x, sensors %#llx, firmware %u, accel %u g\n",
++		 hub->chip_id, hub->sensor_mask, hub->firmware_revision,
++		 hub->accel_range_g);
++	return 0;
++}
++
++static int bcm4773_alloc_buffers(struct bcm4773_hub *hub)
++{
++	hub->ssi_tx = devm_kmalloc(hub->dev, BCM4773_SSI_FRAME_SIZE, GFP_KERNEL);
++	hub->ssi_rx = devm_kmalloc(hub->dev, BCM4773_SSI_FRAME_SIZE, GFP_KERNEL);
++	hub->tx_payload = devm_kmalloc(hub->dev, BCM4773_MAX_PACKET_PAYLOAD + 8,
++				       GFP_KERNEL);
++	hub->tx_wrap = devm_kmalloc(hub->dev, BCM4773_MAX_PACKET_PAYLOAD + 8,
++				    GFP_KERNEL);
++	hub->tx_frame = devm_kmalloc(hub->dev, BCM4773_TX_FRAME_SIZE, GFP_KERNEL);
++	hub->rx_frame = devm_kmalloc(hub->dev, BCM4773_RX_FRAME_SIZE, GFP_KERNEL);
++	hub->rx_chunk = devm_kmalloc(hub->dev, BCM4773_SSI_MAX_RX_PAYLOAD,
++				     GFP_KERNEL);
++	hub->rx_stream = devm_kmalloc(hub->dev, BCM4773_RX_BUFFER_SIZE,
++				      GFP_KERNEL);
++	hub->ssp_stream = devm_kmalloc(hub->dev, BCM4773_SSP_STREAM_SIZE,
++				       GFP_KERNEL);
++	if (!hub->ssi_tx || !hub->ssi_rx || !hub->tx_payload ||
++	    !hub->tx_wrap || !hub->tx_frame || !hub->rx_frame ||
++	    !hub->rx_chunk || !hub->rx_stream || !hub->ssp_stream)
++		return -ENOMEM;
++	return 0;
++}
++
++static int bcm4773_probe(struct spi_device *spi)
++{
++	struct bcm4773_hub *hub;
++	struct device_node *np = spi->dev.of_node;
++	const struct firmware *fw;
++	int ret;
++
++	hub = devm_kzalloc(&spi->dev, sizeof(*hub), GFP_KERNEL);
++	if (!hub)
++		return -ENOMEM;
++	hub->spi = spi;
++	hub->dev = &spi->dev;
++	hub->host_irq = -1;
++	hub->hub_irq = -1;
++	spi_set_drvdata(spi, hub);
++
++	hub->power = devm_gpiod_get(&spi->dev, "power", GPIOD_OUT_LOW);
++	if (IS_ERR(hub->power))
++		return dev_err_probe(&spi->dev, PTR_ERR(hub->power),
++				     "failed to get power GPIO\n");
++	hub->mcu_req = devm_gpiod_get(&spi->dev, "mcu-req", GPIOD_OUT_LOW);
++	if (IS_ERR(hub->mcu_req))
++		return dev_err_probe(&spi->dev, PTR_ERR(hub->mcu_req),
++				     "failed to get mcu-req GPIO\n");
++	hub->mcu_resp = devm_gpiod_get(&spi->dev, "mcu-resp", GPIOD_IN);
++	if (IS_ERR(hub->mcu_resp))
++		return dev_err_probe(&spi->dev, PTR_ERR(hub->mcu_resp),
++				     "failed to get mcu-resp GPIO\n");
++	hub->ap_sleep = devm_gpiod_get(&spi->dev, "ap-sleep", GPIOD_OUT_HIGH);
++	if (IS_ERR(hub->ap_sleep))
++		return dev_err_probe(&spi->dev, PTR_ERR(hub->ap_sleep),
++				     "failed to get ap-sleep GPIO\n");
++	hub->vdd = devm_regulator_get(&spi->dev, "vdd");
++	if (IS_ERR(hub->vdd)) {
++		if (PTR_ERR(hub->vdd) == -ENODEV)
++			hub->vdd = NULL;
++		else
++			return dev_err_probe(&spi->dev, PTR_ERR(hub->vdd),
++					     "failed to get vdd regulator\n");
++	}
++
++	bcm4773_read_dt_u32(np, "ssp-ap-type", 1, &hub->ap_type);
++	bcm4773_read_dt_u32(np, "ssp-ap-rev", 1, &hub->ap_rev);
++	bcm4773_read_dt_u32(np, "ssp-acc-position", 4, &hub->accel_position);
++	bcm4773_read_dt_u32(np, "ssp-mag-position", 7, &hub->mag_position);
++	bcm4773_read_dt_u32(np, "ssp-glass-type", 0, &hub->glass_type);
++
++	spi->mode = SPI_MODE_3;
++	if (!spi->max_speed_hz)
++		spi->max_speed_hz = BCM4773_SPI_MAX_SPEED_HZ;
++	ret = spi_setup(spi);
++	if (ret)
++		return dev_err_probe(&spi->dev, ret, "failed to setup SPI\n");
++
++	mutex_init(&hub->command_lock);
++	mutex_init(&hub->tx_lock);
++	mutex_init(&hub->spi_lock);
++	mutex_init(&hub->pump_lock);
++	mutex_init(&hub->rx_lock);
++	mutex_init(&hub->lsm6dso.lock);
++	mutex_init(&hub->lsm6dso.config_lock);
++	hub->lsm6dso.hub = hub;
++	hub->lsm6dso.period_ms = BCM4773_DEFAULT_ACCEL_PERIOD_MS;
++	hub->lsm6dso.latency_ms = BCM4773_DEFAULT_ACCEL_LATENCY_MS;
++	INIT_WORK(&hub->irq_work, bcm4773_irq_work_func);
++	INIT_DELAYED_WORK(&hub->poll_work, bcm4773_poll_work_func);
++	INIT_DELAYED_WORK(&hub->reset_work, bcm4773_reset_work_func);
++
++	ret = bcm4773_alloc_buffers(hub);
++	if (ret)
++		return ret;
++	ret = request_firmware(&fw, BCM4773_FIRMWARE_NAME, &spi->dev);
++	if (ret) {
++		dev_err_probe(&spi->dev, ret, "failed to request %s\n",
++			      BCM4773_FIRMWARE_NAME);
++		goto err_buffers;
++	}
++	bcm4773_request_irqs(hub);
++	mutex_lock(&hub->command_lock);
++	ret = bcm4773_hub_boot(hub, fw->data, fw->size);
++	if (!ret)
++		ret = bcm4773_hub_init_sensors(hub);
++	mutex_unlock(&hub->command_lock);
++	release_firmware(fw);
++	if (ret)
++		goto err_shutdown;
++	if (!(hub->sensor_mask & BIT(BCM4773_SENSOR_ACCELEROMETER))) {
++		ret = -ENODEV;
++		goto err_shutdown;
++	}
++	ret = bcm4773_lsm6dso_register(hub);
++	if (ret)
++		goto err_shutdown;
++	hub->ready = true;
++	dev_info(&spi->dev, "bcm4773: sensor hub and LSM6DSO ready\n");
++	return 0;
++
++err_shutdown:
++	hub->stopping = true;
++	mutex_lock(&hub->command_lock);
++	bcm4773_hub_shutdown(hub);
++	mutex_unlock(&hub->command_lock);
++	bcm4773_free_irqs(hub);
++	cancel_work_sync(&hub->irq_work);
++	cancel_delayed_work_sync(&hub->poll_work);
++	cancel_delayed_work_sync(&hub->reset_work);
++err_buffers:
++	return ret;
++}
++
++static void bcm4773_remove(struct spi_device *spi)
++{
++	struct bcm4773_hub *hub = spi_get_drvdata(spi);
++
++	hub->stopping = true;
++	hub->ready = false;
++	cancel_delayed_work_sync(&hub->reset_work);
++	mutex_lock(&hub->lsm6dso.config_lock);
++	mutex_lock(&hub->command_lock);
++	cancel_work_sync(&hub->irq_work);
++	cancel_delayed_work_sync(&hub->poll_work);
++	bcm4773_free_irqs(hub);
++	mutex_lock(&hub->lsm6dso.lock);
++	hub->lsm6dso.active = false;
++	hub->lsm6dso.buffer_enabled = false;
++	mutex_unlock(&hub->lsm6dso.lock);
++	bcm4773_hub_shutdown(hub);
++	mutex_unlock(&hub->command_lock);
++	mutex_unlock(&hub->lsm6dso.config_lock);
++}
++
++static int bcm4773_suspend(struct device *dev)
++{
++	struct bcm4773_hub *hub = dev_get_drvdata(dev);
++
++	if (!hub->booted)
++		return 0;
++	hub->ready = false;
++	bcm4773_ssp_command(hub, BCM4773_SSP_AP_STATUS_SUSPEND, 0);
++	hub->suspended = true;
++	cancel_work_sync(&hub->irq_work);
++	cancel_delayed_work_sync(&hub->poll_work);
++	cancel_delayed_work_sync(&hub->reset_work);
++	if (hub->host_irq_requested)
++		disable_irq(hub->host_irq);
++	if (hub->hub_irq_requested)
++		disable_irq(hub->hub_irq);
++	gpiod_set_value_cansleep(hub->ap_sleep, 0);
++	gpiod_set_value_cansleep(hub->mcu_req, 0);
++	return 0;
++}
++
++static int bcm4773_resume(struct device *dev)
++{
++	struct bcm4773_hub *hub = dev_get_drvdata(dev);
++
++	if (!hub->booted)
++		return 0;
++	gpiod_set_value_cansleep(hub->ap_sleep, 1);
++	gpiod_set_value_cansleep(hub->mcu_req, 1);
++	usleep_range(10000, 12000);
++	hub->suspended = false;
++	if (hub->host_irq_requested)
++		enable_irq(hub->host_irq);
++	if (hub->hub_irq_requested)
++		enable_irq(hub->hub_irq);
++	hub->ready = false;
++	bcm4773_ssp_command(hub, BCM4773_SSP_AP_STATUS_RESUME, 0);
++	hub->ready = true;
++	if (hub->lsm6dso.buffer_enabled && hub->lsm6dso.enabled &&
++	    hub->lsm6dso.active)
++		schedule_delayed_work(&hub->poll_work,
++				      msecs_to_jiffies(hub->lsm6dso.period_ms));
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(bcm4773_pm_ops, bcm4773_suspend,
++				bcm4773_resume);
++
++static const struct of_device_id bcm4773_of_match[] = {
++	{ .compatible = "broadcom,bcm4773-sensorhub" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, bcm4773_of_match);
++
++static struct spi_driver bcm4773_driver = {
++	.probe = bcm4773_probe,
++	.remove = bcm4773_remove,
++	.driver = {
++		.name = "bcm4773-sensorhub",
++		.of_match_table = bcm4773_of_match,
++		.pm = pm_sleep_ptr(&bcm4773_pm_ops),
++	},
++};
++module_spi_driver(bcm4773_driver);
++
++MODULE_DESCRIPTION("Broadcom BCM4773 sensor hub driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/iio/common/bcm4773/bcm4773_lsm6dso.c b/drivers/iio/common/bcm4773/bcm4773_lsm6dso.c
+new file mode 100644
+index 000000000..53e14d51a
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/bcm4773_lsm6dso.c
+@@ -0,0 +1,366 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/iio/buffer.h>
++#include <linux/iio/kfifo_buf.h>
++#include <linux/iio/iio.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++#include <linux/module.h>
++#include <linux/unaligned.h>
++
++#include "bcm4773_sensorhub.h"
++
++#define BCM4773_LSM6DSO_MIN_PERIOD_MS	1
++#define BCM4773_LSM6DSO_MAX_PERIOD_MS	10000
++
++static struct bcm4773_lsm6dso *bcm4773_lsm6dso_from_iio(const struct iio_dev *indio_dev)
++{
++	struct bcm4773_hub *hub = dev_get_drvdata(indio_dev->dev.parent);
++
++	return &hub->lsm6dso;
++}
++
++static const struct iio_mount_matrix *
++bcm4773_lsm6dso_get_mount_matrix(const struct iio_dev *indio_dev,
++				 const struct iio_chan_spec *chan)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++
++	return &sensor->mount_matrix;
++}
++
++static const struct iio_chan_spec_ext_info bcm4773_lsm6dso_ext_info[] = {
++	IIO_MOUNT_MATRIX(IIO_SHARED_BY_TYPE, bcm4773_lsm6dso_get_mount_matrix),
++	{ }
++};
++
++#define BCM4773_LSM6DSO_CHANNEL(_axis, _index) {				\
++	.type = IIO_ACCEL,						\
++	.modified = 1,							\
++	.channel2 = IIO_MOD_##_axis,					\
++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
++	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |		\
++				    BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
++	.scan_index = _index,						\
++	.scan_type = {							\
++		.sign = 's',						\
++		.realbits = 16,						\
++		.storagebits = 16,					\
++		.endianness = IIO_LE,					\
++	},								\
++	.ext_info = bcm4773_lsm6dso_ext_info,				\
++}
++
++static const struct iio_chan_spec bcm4773_lsm6dso_channels[] = {
++	BCM4773_LSM6DSO_CHANNEL(X, 0),
++	BCM4773_LSM6DSO_CHANNEL(Y, 1),
++	BCM4773_LSM6DSO_CHANNEL(Z, 2),
++	IIO_CHAN_SOFT_TIMESTAMP(3),
++};
++
++static const unsigned long bcm4773_lsm6dso_scan_masks[] = { 0x07, 0 };
++
++static int bcm4773_lsm6dso_read_raw(struct iio_dev *indio_dev,
++				    const struct iio_chan_spec *chan,
++				    int *val, int *val2, long mask)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++	u32 period;
++
++	switch (mask) {
++	case IIO_CHAN_INFO_RAW:
++		if (!sensor->present || chan->scan_index < 0 ||
++		    chan->scan_index > 2)
++			return -ENODEV;
++		mutex_lock(&sensor->lock);
++		*val = sensor->axes[chan->scan_index];
++		mutex_unlock(&sensor->lock);
++		return IIO_VAL_INT;
++	case IIO_CHAN_INFO_SCALE:
++		*val = 0;
++		*val2 = DIV_ROUND_CLOSEST_ULL(9806650ULL *
++					       sensor->hub->accel_range_g, 32768);
++		return IIO_VAL_INT_PLUS_MICRO;
++	case IIO_CHAN_INFO_SAMP_FREQ: {
++		u64 frequency;
++
++		mutex_lock(&sensor->lock);
++		period = sensor->period_ms;
++		mutex_unlock(&sensor->lock);
++		if (!period)
++			return -EINVAL;
++		frequency = 1000000000ULL / period;
++		*val = frequency / 1000000;
++		*val2 = frequency % 1000000;
++		return IIO_VAL_INT_PLUS_MICRO;
++	}
++	default:
++		return -EINVAL;
++	}
++}
++
++static int bcm4773_lsm6dso_send_config(struct bcm4773_lsm6dso *sensor, u8 cmd,
++				       bool remove)
++{
++	u8 payload[10] = { BCM4773_SENSOR_ACCELEROMETER };
++	u32 period, latency;
++	size_t length;
++
++	mutex_lock(&sensor->lock);
++	period = sensor->period_ms;
++	latency = sensor->latency_ms;
++	mutex_unlock(&sensor->lock);
++	put_unaligned_le32(period, payload + 1);
++	if (remove) {
++		length = 5;
++	} else {
++		put_unaligned_le32(latency, payload + 5);
++		payload[9] = 0;
++		length = sizeof(payload);
++	}
++	return bcm4773_ssp_write_locked(sensor->hub, cmd, payload, length);
++}
++
++static int bcm4773_lsm6dso_enable(struct bcm4773_lsm6dso *sensor, bool enable)
++{
++	struct bcm4773_hub *hub = sensor->hub;
++	bool active;
++	u8 cmd;
++	int ret = 0;
++
++	mutex_lock(&sensor->config_lock);
++	mutex_lock(&sensor->hub->command_lock);
++	mutex_lock(&sensor->lock);
++	active = sensor->active;
++	if (enable == sensor->enabled && enable == active)
++		goto out_unlock;
++	if (hub->stopping || hub->suspended) {
++		if (enable) {
++			ret = -ENODEV;
++		} else {
++			sensor->enabled = false;
++			sensor->active = false;
++		}
++		goto out_unlock;
++	}
++	if (!enable && !active) {
++		sensor->enabled = false;
++		goto out_unlock;
++	}
++	mutex_unlock(&sensor->lock);
++
++	if (enable)
++		cmd = active ? BCM4773_SSP_INST_CHANGE_DELAY :
++			       BCM4773_SSP_INST_SENSOR_ADD;
++	else
++		cmd = BCM4773_SSP_INST_SENSOR_REMOVE;
++	ret = bcm4773_lsm6dso_send_config(sensor, cmd, !enable);
++
++	mutex_lock(&sensor->lock);
++	if (!ret) {
++		sensor->active = enable;
++		sensor->enabled = enable;
++	}
++out_unlock:
++	mutex_unlock(&sensor->lock);
++	mutex_unlock(&sensor->hub->command_lock);
++	mutex_unlock(&sensor->config_lock);
++	return ret;
++}
++
++static int bcm4773_lsm6dso_set_period(struct bcm4773_lsm6dso *sensor,
++				      u32 period_ms, u32 latency_ms)
++{
++	u32 old_period, old_latency;
++	bool active;
++	int ret = 0;
++
++	mutex_lock(&sensor->config_lock);
++	mutex_lock(&sensor->hub->command_lock);
++	mutex_lock(&sensor->lock);
++	old_period = sensor->period_ms;
++	old_latency = sensor->latency_ms;
++	active = sensor->active;
++	sensor->period_ms = period_ms;
++	sensor->latency_ms = latency_ms;
++	mutex_unlock(&sensor->lock);
++	if (active) {
++		ret = bcm4773_lsm6dso_send_config(sensor,
++						  BCM4773_SSP_INST_CHANGE_DELAY,
++						  false);
++		if (ret) {
++			mutex_lock(&sensor->lock);
++			sensor->period_ms = old_period;
++			sensor->latency_ms = old_latency;
++			mutex_unlock(&sensor->lock);
++		}
++	}
++	mutex_unlock(&sensor->hub->command_lock);
++	mutex_unlock(&sensor->config_lock);
++	return ret;
++}
++
++int bcm4773_lsm6dso_restore(struct bcm4773_lsm6dso *sensor)
++{
++	bool restore;
++	int ret = 0;
++
++	mutex_lock(&sensor->lock);
++	restore = sensor->enabled;
++	sensor->active = false;
++	mutex_unlock(&sensor->lock);
++	if (restore) {
++		ret = bcm4773_lsm6dso_send_config(sensor,
++						  BCM4773_SSP_INST_SENSOR_ADD,
++						  false);
++		if (!ret) {
++			mutex_lock(&sensor->lock);
++			sensor->active = true;
++			mutex_unlock(&sensor->lock);
++		}
++	}
++	return ret;
++}
++
++static int bcm4773_lsm6dso_write_raw(struct iio_dev *indio_dev,
++				     const struct iio_chan_spec *chan,
++				     int val, int val2, long mask)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++	u64 frequency;
++	u32 period;
++
++	if (mask != IIO_CHAN_INFO_SAMP_FREQ || val < 0 || val2 < 0)
++		return -EINVAL;
++	frequency = (u64)val * 1000000 + val2;
++	if (!frequency)
++		return -EINVAL;
++	period = DIV_ROUND_CLOSEST_ULL(1000000000ULL, frequency);
++	period = clamp_t(u32, period, BCM4773_LSM6DSO_MIN_PERIOD_MS,
++			 BCM4773_LSM6DSO_MAX_PERIOD_MS);
++	return bcm4773_lsm6dso_set_period(sensor, period,
++					  sensor->latency_ms);
++}
++
++static const struct iio_info bcm4773_lsm6dso_info = {
++	.read_raw = bcm4773_lsm6dso_read_raw,
++	.write_raw = bcm4773_lsm6dso_write_raw,
++};
++
++static int bcm4773_lsm6dso_buffer_postenable(struct iio_dev *indio_dev)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++	u32 period;
++	bool active;
++	int ret;
++
++	mutex_lock(&sensor->lock);
++	sensor->buffer_enabled = true;
++	mutex_unlock(&sensor->lock);
++	ret = bcm4773_lsm6dso_enable(sensor, true);
++	if (ret) {
++		mutex_lock(&sensor->lock);
++		sensor->buffer_enabled = false;
++		mutex_unlock(&sensor->lock);
++		return ret;
++	}
++	mutex_lock(&sensor->lock);
++	period = sensor->period_ms;
++	active = sensor->active && sensor->enabled;
++	mutex_unlock(&sensor->lock);
++	if (active && sensor->hub->ready)
++		schedule_delayed_work(&sensor->hub->poll_work,
++				      msecs_to_jiffies(period));
++	return 0;
++}
++
++static int bcm4773_lsm6dso_buffer_predisable(struct iio_dev *indio_dev)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++
++	mutex_lock(&sensor->lock);
++	sensor->buffer_enabled = false;
++	mutex_unlock(&sensor->lock);
++	cancel_delayed_work_sync(&sensor->hub->poll_work);
++	return 0;
++}
++
++static int bcm4773_lsm6dso_buffer_postdisable(struct iio_dev *indio_dev)
++{
++	struct bcm4773_lsm6dso *sensor = bcm4773_lsm6dso_from_iio(indio_dev);
++
++	return bcm4773_lsm6dso_enable(sensor, false);
++}
++
++static const struct iio_buffer_setup_ops bcm4773_lsm6dso_buffer_ops = {
++	.postenable = bcm4773_lsm6dso_buffer_postenable,
++	.predisable = bcm4773_lsm6dso_buffer_predisable,
++	.postdisable = bcm4773_lsm6dso_buffer_postdisable,
++};
++
++void bcm4773_lsm6dso_sample(struct bcm4773_lsm6dso *sensor, const u8 *data,
++			    size_t length, u64 timestamp)
++{
++	IIO_DECLARE_BUFFER_WITH_TS(s16, channels, 3) = { };
++	struct iio_dev *indio_dev;
++	struct bcm4773_hub *hub = sensor->hub;
++	s64 ts;
++	int i;
++
++	if (length < 6)
++		return;
++	for (i = 0; i < 3; i++)
++		channels[i] = (s16)get_unaligned_le16(data + i * 2);
++
++	mutex_lock(&sensor->lock);
++	for (i = 0; i < 3; i++)
++		sensor->axes[i] = channels[i];
++	indio_dev = sensor->indio_dev;
++	if (!indio_dev || !sensor->buffer_enabled || !sensor->enabled ||
++	    !sensor->active || !hub->ready || hub->stopping || hub->suspended) {
++		mutex_unlock(&sensor->lock);
++		return;
++	}
++
++	if (hub->timestamp_offset_valid)
++		ts = (s64)timestamp + hub->timestamp_offset;
++	else
++		ts = ktime_get_boottime_ns();
++	if (ts <= 0)
++		ts = ktime_get_boottime_ns();
++	iio_push_to_buffers_with_ts(indio_dev, channels, sizeof(channels), ts);
++	mutex_unlock(&sensor->lock);
++}
++
++int bcm4773_lsm6dso_register(struct bcm4773_hub *hub)
++{
++	struct bcm4773_lsm6dso *sensor = &hub->lsm6dso;
++	struct iio_dev *indio_dev;
++	int ret;
++
++	indio_dev = devm_iio_device_alloc(&hub->spi->dev, 0);
++	if (!indio_dev)
++		return -ENOMEM;
++	ret = iio_read_mount_matrix(&hub->spi->dev, &sensor->mount_matrix);
++	if (ret)
++		return ret;
++	indio_dev->name = "bcm4773-lsm6dso";
++	indio_dev->info = &bcm4773_lsm6dso_info;
++	indio_dev->channels = bcm4773_lsm6dso_channels;
++	indio_dev->num_channels = ARRAY_SIZE(bcm4773_lsm6dso_channels);
++	indio_dev->available_scan_masks = bcm4773_lsm6dso_scan_masks;
++	indio_dev->modes = INDIO_BUFFER_SOFTWARE;
++	sensor->indio_dev = indio_dev;
++
++	ret = devm_iio_kfifo_buffer_setup(&hub->spi->dev, indio_dev,
++					  &bcm4773_lsm6dso_buffer_ops);
++	if (ret)
++		goto error;
++	ret = devm_iio_device_register(&hub->spi->dev, indio_dev);
++	if (ret)
++		goto error;
++	sensor->present = true;
++	return 0;
++error:
++	sensor->indio_dev = NULL;
++	return ret;
++}
+diff --git a/drivers/iio/common/bcm4773/bcm4773_protocol.c b/drivers/iio/common/bcm4773/bcm4773_protocol.c
+new file mode 100644
+index 000000000..dde2699cc
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/bcm4773_protocol.c
+@@ -0,0 +1,1543 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/delay.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
++
++#include "bcm4773_sensorhub.h"
++
++#define BCM4773_DBG(hub, fmt, ...) \
++	dev_dbg((hub)->dev, "bcm4773: " fmt, ##__VA_ARGS__)
++#define BCM4773_ERR(hub, fmt, ...) \
++	dev_err((hub)->dev, "bcm4773: " fmt, ##__VA_ARGS__)
++
++static u8 bcm4773_crc8_update(u8 crc, const u8 *data, size_t len)
++{
++	while (len--) {
++		int bit;
++
++		crc ^= *data++;
++		for (bit = 0; bit < 8; bit++)
++			crc = (crc & 0x80) ? (u8)((crc << 1) ^ 0x4d) :
++					     (u8)(crc << 1);
++	}
++	return crc;
++}
++
++static u8 bcm4773_crc8_swap(u8 crc)
++{
++	return ((crc >> 4) & 0x0f) | ((crc << 4) & 0xf0);
++}
++
++static int bcm4773_spi_xfer(struct bcm4773_hub *hub, u8 *tx, u8 *rx,
++			    size_t len)
++{
++	struct spi_transfer xfer = {
++		.tx_buf = tx,
++		.rx_buf = rx,
++		.len = len,
++	};
++	struct spi_message msg;
++
++	spi_message_init(&msg);
++	spi_message_add_tail(&xfer, &msg);
++	return spi_sync(hub->spi, &msg);
++}
++
++static int bcm4773_rx_append(struct bcm4773_hub *hub, const u8 *data,
++			     size_t len)
++{
++	int ret = 0;
++
++	if (!len)
++		return 0;
++
++	mutex_lock(&hub->rx_lock);
++	if (hub->rx_stream_length + len > BCM4773_RX_BUFFER_SIZE) {
++		hub->rx_stream_length = 0;
++		ret = -ENOSPC;
++	} else {
++		memcpy(hub->rx_stream + hub->rx_stream_length, data, len);
++		hub->rx_stream_length += len;
++	}
++	mutex_unlock(&hub->rx_lock);
++
++	if (ret)
++		BCM4773_ERR(hub, "RX stream overflow\n");
++	return ret;
++}
++
++static int bcm4773_ssi_read_one(struct bcm4773_hub *hub, u8 *buf, size_t max);
++
++static int bcm4773_ssi_write_all(struct bcm4773_hub *hub, const u8 *data,
++				 size_t len)
++{
++	u8 *tx = hub->ssi_tx;
++	u8 *rx = hub->ssi_rx;
++	size_t off = 0;
++	size_t remaining = len;
++	int retries = 0;
++	int ret = 0;
++
++	if (len > BCM4773_SSI_MAX_TX_PAYLOAD)
++		return -E2BIG;
++
++	mutex_lock(&hub->spi_lock);
++	while (remaining) {
++		size_t transfer_len = remaining;
++		size_t consume;
++		u16 written;
++		u16 rx_len;
++
++		memset(tx, 0, transfer_len + BCM4773_SSI_TX_CTRL_LEN);
++		tx[0] = BCM4773_SSI_CTRL_WRITE;
++		put_unaligned_le16(remaining, tx + 1);
++		memcpy(tx + 3, data + off, remaining);
++		put_unaligned_le16(0, tx + 3 + transfer_len);
++
++		ret = bcm4773_spi_xfer(hub, tx, rx,
++				       transfer_len + BCM4773_SSI_TX_CTRL_LEN);
++		if (ret)
++			break;
++
++		rx_len = get_unaligned_le16(rx + 1);
++		if (rx_len > BCM4773_SSI_MAX_RX_PAYLOAD) {
++			ret = -EPROTO;
++			break;
++		}
++		consume = min_t(size_t, rx_len, transfer_len);
++		if (consume) {
++			ret = bcm4773_rx_append(hub, rx + 3, consume);
++			if (ret)
++				break;
++		}
++
++		written = get_unaligned_le16(rx + 3 + remaining);
++		if (written > remaining) {
++			ret = -EPROTO;
++			break;
++		}
++		off += written;
++		remaining -= written;
++		if (!written) {
++			if (++retries > BCM4773_SSI_TX_RETRIES) {
++				ret = -ETIMEDOUT;
++				break;
++			}
++			usleep_range(3000, 5000);
++		} else {
++			retries = 0;
++		}
++
++		if (rx_len > transfer_len) {
++			int drain;
++
++			for (drain = 0; drain < 64; drain++) {
++				int n = bcm4773_ssi_read_one(hub, hub->rx_chunk,
++							     BCM4773_SSI_MAX_RX_PAYLOAD);
++
++				if (n < 0) {
++					ret = n;
++					break;
++				}
++				if (!n)
++					break;
++				ret = bcm4773_rx_append(hub, hub->rx_chunk, n);
++				if (ret)
++					break;
++			}
++			if (ret)
++				break;
++		}
++	}
++	mutex_unlock(&hub->spi_lock);
++
++	if (ret)
++		BCM4773_ERR(hub, "SSI write failed: %d\n", ret);
++	return ret;
++}
++
++static int bcm4773_ssi_read_one(struct bcm4773_hub *hub, u8 *buf, size_t max)
++{
++	u8 *tx = hub->ssi_tx;
++	u8 *rx = hub->ssi_rx;
++	u16 reported, len;
++	size_t read_len;
++	int ret;
++
++	tx[0] = BCM4773_SSI_CTRL_READ;
++	tx[1] = 0;
++	tx[2] = 0;
++	ret = bcm4773_spi_xfer(hub, tx, rx, BCM4773_SSI_RX_CTRL_LEN);
++	if (ret)
++		return ret;
++
++	reported = get_unaligned_le16(rx + 1);
++	if (reported > BCM4773_SSI_MAX_RX_PAYLOAD)
++		return -EPROTO;
++	if (!reported && max < BCM4773_SSI_MIN_FRAME)
++		return 0;
++	read_len = reported ? reported : BCM4773_SSI_MIN_FRAME;
++
++	tx[0] = BCM4773_SSI_CTRL_READ;
++	tx[1] = 0;
++	tx[2] = 0;
++	memset(tx + 3, 0, read_len);
++	ret = bcm4773_spi_xfer(hub, tx, rx, read_len + BCM4773_SSI_RX_CTRL_LEN);
++	if (ret)
++		return ret;
++
++	len = get_unaligned_le16(rx + 1);
++	len = min_t(u16, len, read_len);
++	if (len > max)
++		len = max;
++	if (len)
++		memcpy(buf, rx + 3, len);
++	return len;
++}
++
++static int bcm4773_ssi_read(struct bcm4773_hub *hub, u8 *buf, size_t max)
++{
++	int ret;
++
++	mutex_lock(&hub->spi_lock);
++	ret = bcm4773_ssi_read_one(hub, buf, max);
++	mutex_unlock(&hub->spi_lock);
++	return ret;
++}
++
++static size_t bcm4773_stuff(u8 *dst, u8 byte)
++{
++	switch (byte) {
++	case BCM4773_TP_ESC:
++		dst[0] = BCM4773_TP_ESC;
++		dst[1] = BCM4773_TP_ESC_ESC;
++		return 2;
++	case BCM4773_TP_XON:
++		dst[0] = BCM4773_TP_ESC;
++		dst[1] = BCM4773_TP_ESC_XON;
++		return 2;
++	case BCM4773_TP_XOFF:
++		dst[0] = BCM4773_TP_ESC;
++		dst[1] = BCM4773_TP_ESC_XOFF;
++		return 2;
++	default:
++		dst[0] = byte;
++		return 1;
++	}
++}
++
++static int bcm4773_transport_send_fields_locked(struct bcm4773_hub *hub,
++						u16 flags, const u8 *fields,
++						size_t fields_len,
++						const u8 *payload, size_t len)
++{
++	u8 out_fields[BCM4773_MAX_FIELDS];
++	u8 hdr[2];
++	u8 crc = 0;
++	u8 *frame = hub->tx_frame;
++	size_t in_pos = 0, out_pos = 0, off = 0, i;
++	int bit, ret;
++
++	if (len > BCM4773_MAX_PACKET_PAYLOAD || fields_len > BCM4773_MAX_FIELDS)
++		return -E2BIG;
++	if (len >> 8)
++		flags |= BCM4773_TP_FLAG_LEN_HI;
++	if (flags >= 0x100)
++		flags |= BCM4773_TP_FLAG_FLAGS_HI;
++
++	for (bit = 0; bit < 16; bit++) {
++		if (!(flags & BIT(bit)))
++			continue;
++		if (bit == 6) {
++			out_fields[out_pos++] = len >> 8;
++		} else if (bit == 7) {
++			out_fields[out_pos++] = flags >> 8;
++		} else {
++			if (in_pos >= fields_len || out_pos >= BCM4773_MAX_FIELDS)
++				return -EINVAL;
++			out_fields[out_pos++] = fields[in_pos++];
++		}
++	}
++	if (in_pos != fields_len || out_pos > BCM4773_MAX_FIELDS)
++		return -EINVAL;
++
++	hdr[0] = len & 0xff;
++	hdr[1] = flags & 0xff;
++	crc = bcm4773_crc8_update(crc, hdr, sizeof(hdr));
++	crc = bcm4773_crc8_update(crc, out_fields, out_pos);
++	if (len)
++		crc = bcm4773_crc8_update(crc, payload, len);
++	crc = bcm4773_crc8_swap(crc);
++
++	frame[off++] = BCM4773_TP_ESC;
++	frame[off++] = BCM4773_TP_SOP;
++	off += bcm4773_stuff(frame + off, hub->sequence);
++	off += bcm4773_stuff(frame + off, hdr[0]);
++	off += bcm4773_stuff(frame + off, hdr[1]);
++	for (i = 0; i < out_pos; i++)
++		off += bcm4773_stuff(frame + off, out_fields[i]);
++	for (i = 0; i < len; i++)
++		off += bcm4773_stuff(frame + off, payload[i]);
++	off += bcm4773_stuff(frame + off, crc);
++	frame[off++] = BCM4773_TP_ESC;
++	frame[off++] = BCM4773_TP_EOP;
++
++	ret = bcm4773_ssi_write_all(hub, frame, off);
++	if (!ret)
++		hub->sequence = (hub->sequence + 1) & 0xff;
++	return ret;
++}
++
++static int bcm4773_transport_send_fields(struct bcm4773_hub *hub, u16 flags,
++					 const u8 *fields, size_t fields_len,
++					 const u8 *payload, size_t len)
++{
++	int ret;
++
++	mutex_lock(&hub->tx_lock);
++	ret = bcm4773_transport_send_fields_locked(hub, flags, fields,
++						   fields_len, payload, len);
++	mutex_unlock(&hub->tx_lock);
++	return ret;
++}
++
++static int bcm4773_transport_send(struct bcm4773_hub *hub, u16 flags,
++				  const u8 *payload, size_t len, u8 reliable_id)
++{
++	u8 fields[BCM4773_MAX_FIELDS] = { };
++	size_t fields_len = 0;
++	int bit;
++
++	for (bit = 0; bit < 16; bit++) {
++		if (bit == 6 || bit == 7 || !(flags & BIT(bit)))
++			continue;
++		fields[fields_len++] = bit == 1 ? reliable_id : 0;
++	}
++	return bcm4773_transport_send_fields(hub, flags, fields, fields_len,
++					     payload, len);
++}
++
++static int bcm4773_transport_send_ack(struct bcm4773_hub *hub, u8 seq,
++				      u8 reliable_id)
++{
++	u8 fields[2] = { seq, reliable_id };
++
++	return bcm4773_transport_send_fields(hub,
++			BCM4773_TP_FLAG_PACKET_ACK |
++			BCM4773_TP_FLAG_RELIABLE_ACK,
++			fields, sizeof(fields), NULL, 0);
++}
++
++static int bcm4773_rpc_call_locked(struct bcm4773_hub *hub, u16 id,
++				   const u8 *body, size_t len, bool reliable,
++				   unsigned int timeout_ms)
++{
++	u8 *payload = hub->tx_payload;
++	size_t off = 0, total;
++	u8 rid;
++	int attempt, ret = 0;
++
++	mutex_lock(&hub->tx_lock);
++	rid = hub->rpc_sequence;
++	mutex_unlock(&hub->tx_lock);
++	if (len > BCM4773_MAX_PACKET_PAYLOAD - 4)
++		return -E2BIG;
++	if (id < BCM4773_RPC_EXT) {
++		payload[off++] = id;
++	} else {
++		payload[off++] = (id >> 8) | BCM4773_RPC_EXT;
++		payload[off++] = id & 0xff;
++	}
++	if (len < BCM4773_RPC_EXT) {
++		payload[off++] = len;
++	} else {
++		payload[off++] = (len >> 8) | BCM4773_RPC_EXT;
++		payload[off++] = len & 0xff;
++	}
++	if (len)
++		memcpy(payload + off, body, len);
++	total = off + len;
++
++	if (!reliable)
++		return bcm4773_transport_send(hub, 0, payload, total, 0);
++
++	for (attempt = 0; attempt < BCM4773_RPC_RETRIES; attempt++) {
++		unsigned long deadline;
++		bool done = false;
++		bool retry = false;
++
++		mutex_lock(&hub->rx_lock);
++		hub->rpc_ack_pending_valid = true;
++		hub->rpc_ack_id = rid;
++		hub->rpc_ack_done = false;
++		hub->rpc_ack_retry = false;
++		mutex_unlock(&hub->rx_lock);
++
++		ret = bcm4773_transport_send(hub, BCM4773_TP_FLAG_RELIABLE,
++					     payload, total, rid);
++		if (ret)
++			break;
++
++		deadline = jiffies + msecs_to_jiffies(timeout_ms);
++		while (!done && !retry && time_before(jiffies, deadline)) {
++			bcm4773_hub_pump(hub);
++			mutex_lock(&hub->rx_lock);
++			done = hub->rpc_ack_done;
++			retry = hub->rpc_ack_retry;
++			mutex_unlock(&hub->rx_lock);
++			if (!done && !retry)
++				msleep(5);
++		}
++		if (done) {
++			ret = 0;
++			break;
++		}
++		if (retry) {
++			ret = -EAGAIN;
++			continue;
++		}
++		ret = -ETIMEDOUT;
++	}
++
++	mutex_lock(&hub->rx_lock);
++	hub->rpc_ack_pending_valid = false;
++	hub->rpc_ack_done = false;
++	hub->rpc_ack_retry = false;
++	mutex_unlock(&hub->rx_lock);
++	if (!ret) {
++		mutex_lock(&hub->tx_lock);
++		hub->rpc_sequence = (rid + 1) & 0xff;
++		mutex_unlock(&hub->tx_lock);
++	}
++	return ret;
++}
++
++static int bcm4773_transport_sync_locked(struct bcm4773_hub *hub, u8 base)
++{
++	int attempt;
++
++	for (attempt = 0; attempt < BCM4773_SYNC_RETRIES; attempt++) {
++		u8 n = base + attempt;
++		u8 payload[2] = { 0, n };
++		unsigned long deadline;
++		bool done = false;
++		int ret;
++
++		mutex_lock(&hub->rx_lock);
++		hub->sync_active = true;
++		hub->sync_expected = n;
++		hub->sync_done = false;
++		hub->frame_count = 0;
++		hub->ssp_stream_length = 0;
++		hub->rpc_ack_pending_valid = false;
++		hub->rpc_ack_retry = false;
++		hub->rx_reliable_valid = false;
++		hub->simple_ack_count = 0;
++		mutex_unlock(&hub->rx_lock);
++
++		ret = bcm4773_transport_send(hub, BCM4773_TP_TYPE_SYNC,
++					     payload, sizeof(payload), 0);
++		if (ret) {
++			mutex_lock(&hub->rx_lock);
++			hub->sync_active = false;
++			mutex_unlock(&hub->rx_lock);
++			return ret;
++		}
++
++		deadline = jiffies + msecs_to_jiffies(BCM4773_SYNC_TIMEOUT_MS);
++		while (!done && time_before(jiffies, deadline)) {
++			bcm4773_hub_pump(hub);
++			mutex_lock(&hub->rx_lock);
++			done = hub->sync_done;
++			mutex_unlock(&hub->rx_lock);
++			if (!done)
++				msleep(5);
++		}
++
++		mutex_lock(&hub->rx_lock);
++		hub->sync_active = false;
++		if (done) {
++			hub->frame_count = 0;
++			hub->ssp_stream_length = 0;
++		}
++		mutex_unlock(&hub->rx_lock);
++		if (done) {
++			mutex_lock(&hub->tx_lock);
++			hub->sequence = hub->sync_sequence;
++			hub->rpc_sequence = hub->sync_rpc_sequence;
++			mutex_unlock(&hub->tx_lock);
++			return 0;
++		}
++	}
++
++	BCM4773_ERR(hub, "transport synchronization failed\n");
++	return -ETIMEDOUT;
++}
++
++static void bcm4773_ssp_header(u8 *hdr, u8 cmd, u16 length, u16 options,
++			       u32 data)
++{
++	hdr[0] = cmd;
++	put_unaligned_le16(length, hdr + 1);
++	put_unaligned_le16(options, hdr + 3);
++	put_unaligned_le32(data, hdr + 5);
++}
++
++static int bcm4773_ssp_tx_locked(struct bcm4773_hub *hub, const u8 *data,
++				 size_t len)
++{
++	if (len > BCM4773_MAX_PACKET_PAYLOAD - 6)
++		return -E2BIG;
++	put_unaligned_le16(len, hub->tx_wrap);
++	if (len)
++		memcpy(hub->tx_wrap + 2, data, len);
++	return bcm4773_rpc_call_locked(hub, BCM4773_RPC_SSP_REQUEST,
++				       hub->tx_wrap, len + 2, true,
++				       BCM4773_RPC_TIMEOUT_MS);
++}
++
++static void bcm4773_ssp_flush_frames(struct bcm4773_hub *hub)
++{
++	mutex_lock(&hub->rx_lock);
++	hub->frame_count = 0;
++	mutex_unlock(&hub->rx_lock);
++}
++
++static int bcm4773_ssp_wait_frame(struct bcm4773_hub *hub, u16 options,
++				  u8 *body, size_t max, size_t *body_len,
++				  unsigned int timeout_ms)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(timeout_ms);
++
++	for (;;) {
++		unsigned int i;
++
++		bcm4773_hub_pump(hub);
++		mutex_lock(&hub->rx_lock);
++		for (i = 0; i < hub->frame_count; i++) {
++			struct bcm4773_ssp_frame *f = &hub->frames[i];
++
++			if (f->options != options)
++				continue;
++			if (f->length > max) {
++				mutex_unlock(&hub->rx_lock);
++				return -E2BIG;
++			}
++			*body_len = f->length;
++			if (*body_len)
++				memcpy(body, f->body, *body_len);
++			if (hub->frame_count - i > 1)
++				memmove(f, f + 1,
++					(hub->frame_count - i - 1) * sizeof(*f));
++			hub->frame_count--;
++			mutex_unlock(&hub->rx_lock);
++			return 0;
++		}
++		mutex_unlock(&hub->rx_lock);
++		if (time_after(jiffies, deadline))
++			return -ETIMEDOUT;
++		msleep(5);
++	}
++}
++
++ssize_t bcm4773_ssp_read_locked(struct bcm4773_hub *hub, u8 cmd, u16 length,
++				u8 *resp, size_t resp_len)
++{
++	u8 hdr[BCM4773_SSP_HEADER_SIZE];
++	u8 body[BCM4773_SSP_FRAME_MAX_BODY];
++	size_t body_len = 0;
++	int ret;
++
++	if (length > sizeof(body) || resp_len < length)
++		return -E2BIG;
++	if (resp)
++		memset(resp, 0, resp_len);
++
++	bcm4773_ssp_flush_frames(hub);
++	bcm4773_ssp_header(hdr, cmd, length, BCM4773_SSP_OP_READ, 0);
++	ret = bcm4773_ssp_tx_locked(hub, hdr, sizeof(hdr));
++	if (ret)
++		goto out;
++	ret = bcm4773_ssp_wait_frame(hub, BCM4773_SSP_FRAME_RESP,
++				     body, sizeof(body), &body_len,
++				     BCM4773_SSP_TIMEOUT_MS);
++	if (ret)
++		goto out;
++	if (body_len != length) {
++		ret = -EPROTO;
++		goto out;
++	}
++	if (resp)
++		memcpy(resp, body, length);
++	ret = length;
++out:
++	return ret;
++}
++
++ssize_t bcm4773_ssp_read(struct bcm4773_hub *hub, u8 cmd, u16 length,
++			 u8 *resp, size_t resp_len)
++{
++	ssize_t ret;
++
++	mutex_lock(&hub->command_lock);
++	ret = bcm4773_ssp_read_locked(hub, cmd, length, resp, resp_len);
++	mutex_unlock(&hub->command_lock);
++	return ret;
++}
++
++int bcm4773_ssp_write_locked(struct bcm4773_hub *hub, u8 cmd,
++			     const u8 *payload, size_t payload_length)
++{
++	u8 hdr[BCM4773_SSP_HEADER_SIZE];
++	u8 body[BCM4773_SSP_FRAME_MAX_BODY];
++	size_t body_len = 0;
++	int ret;
++
++	if (payload_length > sizeof(body))
++		return -E2BIG;
++
++	bcm4773_ssp_flush_frames(hub);
++	bcm4773_ssp_header(hdr, cmd, payload_length, BCM4773_SSP_OP_WRITE, 0);
++	ret = bcm4773_ssp_tx_locked(hub, hdr, sizeof(hdr));
++	if (ret)
++		goto out;
++	ret = bcm4773_ssp_wait_frame(hub, BCM4773_SSP_FRAME_REQ,
++				     body, sizeof(body), &body_len,
++				     BCM4773_SSP_TIMEOUT_MS);
++	if (ret)
++		goto out;
++	if (payload_length)
++		ret = bcm4773_ssp_tx_locked(hub, payload, payload_length);
++out:
++	return ret;
++}
++
++int bcm4773_ssp_write(struct bcm4773_hub *hub, u8 cmd,
++		      const u8 *payload, size_t payload_length)
++{
++	int ret;
++
++	mutex_lock(&hub->command_lock);
++	ret = bcm4773_ssp_write_locked(hub, cmd, payload, payload_length);
++	mutex_unlock(&hub->command_lock);
++	return ret;
++}
++
++int bcm4773_ssp_command_locked(struct bcm4773_hub *hub, u8 cmd, u32 arg)
++{
++	u8 hdr[BCM4773_SSP_HEADER_SIZE];
++
++	bcm4773_ssp_header(hdr, cmd, 0, BCM4773_SSP_OP_WRITE, arg);
++	return bcm4773_ssp_tx_locked(hub, hdr, sizeof(hdr));
++}
++
++int bcm4773_ssp_command(struct bcm4773_hub *hub, u8 cmd, u32 arg)
++{
++	int ret;
++
++	mutex_lock(&hub->command_lock);
++	ret = bcm4773_ssp_command_locked(hub, cmd, arg);
++	mutex_unlock(&hub->command_lock);
++	return ret;
++}
++
++static size_t bcm4773_sensor_size(u8 sid)
++{
++	switch (sid) {
++	case 0:
++		return 6;
++	case 1:
++		return 12;
++	case 2:
++		return 13;
++	case 3:
++		return 6;
++	case 4:
++		return 8;
++	case 5:
++		return 6;
++	case 6:
++		return 1;
++	case 7:
++		return 7;
++	case 8:
++		return 5;
++	case 9:
++		return 21;
++	case 10:
++		return 2;
++	case 13:
++	case 14:
++	case 23:
++	case 42:
++	case 48:
++	case 50:
++		return 1;
++	case 15:
++		return 24;
++	case 16:
++	case 17:
++		return 17;
++	case 18:
++		return 4;
++	case 19:
++		return 8;
++	case 20:
++		return 36;
++	case 21:
++		return 8;
++	case 33:
++		return 12;
++	case 34:
++		return 3;
++	case 39:
++		return 6;
++	case 40:
++		return 18;
++	case 41:
++		return 26;
++	default:
++		return 0;
++	}
++}
++
++void bcm4773_hub_timestamp_tick(struct bcm4773_hub *hub)
++{
++	u64 now = ktime_get_boottime_ns();
++
++	mutex_lock(&hub->rx_lock);
++	hub->ts_stacked_cnt = (hub->ts_stacked_cnt + 1) %
++			      BCM4773_TIMESTAMP_RING_SIZE;
++	hub->ts_index_buffer[hub->ts_stacked_cnt] = now;
++	mutex_unlock(&hub->rx_lock);
++}
++
++static u64 bcm4773_vdis_timestamp(struct bcm4773_hub *hub, const u8 *desc)
++{
++	u32 index = get_unaligned_le32(desc);
++	u16 flag = get_unaligned_le16(desc + 4);
++	u16 count = get_unaligned_le16(desc + 6);
++	u64 now = ktime_get_boottime_ns();
++	u32 prev;
++
++	if (index >= BCM4773_TIMESTAMP_RING_SIZE || !count)
++		return get_unaligned_le64(desc);
++	prev = (index + BCM4773_TIMESTAMP_RING_SIZE - 1) %
++	       BCM4773_TIMESTAMP_RING_SIZE;
++	if (!hub->ts_index_cnt[index])
++		hub->ts_index_cnt[prev] = 0;
++
++	if (flag == 0xeeee) {
++		u64 interval, ts;
++
++		if (hub->ts_index_buffer[index] < hub->ts_index_buffer[prev])
++			return now;
++		interval = (hub->ts_index_buffer[index] -
++			    hub->ts_index_buffer[prev]) / count;
++		ts = hub->ts_index_buffer[prev] + interval *
++		     (hub->ts_index_cnt[index] + 1);
++		hub->ts_index_cnt[index]++;
++		return min_t(u64, ts, now);
++	}
++	if (flag == 0xffff) {
++		u32 next = hub->ts_stacked_cnt;
++		u32 n;
++
++		if (hub->ts_index_buffer[index] < hub->ts_index_buffer[prev]) {
++			u64 period;
++
++			if (!hub->gyro_period_ms)
++				return get_unaligned_le64(desc);
++			period = hub->gyro_period_ms * 1000000ULL;
++			for (n = 0; n < BCM4773_TIMESTAMP_RING_SIZE &&
++			     next != index; n++) {
++				u32 following = (next + 1) %
++						BCM4773_TIMESTAMP_RING_SIZE;
++
++				hub->ts_index_buffer[following] =
++					hub->ts_index_buffer[next] + period;
++				next = following;
++			}
++		}
++		return hub->ts_index_buffer[index];
++	}
++	return get_unaligned_le64(desc);
++}
++
++static void bcm4773_ssp_parse_data(struct bcm4773_hub *hub,
++				   const u8 *body, size_t len)
++{
++	size_t i = 0;
++
++	while (i < len) {
++		u8 type = body[i++];
++
++		switch (type) {
++		case BCM4773_RECORD_LOG: {
++			u16 n;
++
++			if (len - i < 2)
++				return;
++			n = get_unaligned_le16(body + i);
++			i += 2;
++			if (!n || n > len - i)
++				return;
++			BCM4773_DBG(hub, "hub log: %.*s\n", (int)n, body + i);
++			i += n;
++			break;
++		}
++		case BCM4773_RECORD_BYPASS_DATA:
++		case BCM4773_RECORD_VDIS_DATA: {
++			u8 sid;
++			size_t n, ts_offset;
++			const u8 *sample;
++			u64 ts;
++
++			if (i >= len)
++				return;
++			sid = body[i++];
++			n = bcm4773_sensor_size(sid);
++			if (!n) {
++				BCM4773_DBG(hub, "unsupported sensor record %u\n",
++					    sid);
++				return;
++			}
++			ts_offset = n + 8;
++			if (ts_offset > len - i)
++				return;
++			sample = body + i;
++			if (type == BCM4773_RECORD_VDIS_DATA) {
++				ts = bcm4773_vdis_timestamp(hub, sample + n);
++			} else {
++				ts = get_unaligned_le64(sample + n);
++			}
++			if (sid == BCM4773_SENSOR_ACCELEROMETER)
++				bcm4773_lsm6dso_sample(&hub->lsm6dso, sample, n,
++						       ts);
++			i += ts_offset;
++			break;
++		}
++		case BCM4773_RECORD_TIMESTAMP_OFFSET: {
++			u64 mcu_ts;
++
++			if (len - i < 8)
++				return;
++			mcu_ts = get_unaligned_le64(body + i);
++			hub->timestamp_offset = (s64)(ktime_get_boottime_ns() -
++						       mcu_ts);
++			hub->timestamp_offset_valid = true;
++			i += 8;
++			break;
++		}
++		case BCM4773_RECORD_TIME_SYNC:
++			break;
++		case BCM4773_RECORD_SENSOR_INIT_DONE:
++			break;
++		case BCM4773_RECORD_RESET:
++			if (!hub->stopping && !hub->suspended)
++				schedule_delayed_work(&hub->reset_work,
++						      msecs_to_jiffies(100));
++			break;
++		case 0x05:
++			if (len - i < 2)
++				return;
++			i += 2;
++			break;
++		default:
++			BCM4773_DBG(hub, "unknown SSP record %#x\n", type);
++			return;
++		}
++	}
++}
++
++static void bcm4773_queue_ssp_frame(struct bcm4773_hub *hub, u8 type,
++				    u16 options, const u8 *body, u16 len)
++{
++	struct bcm4773_ssp_frame *f;
++
++	if (len > BCM4773_SSP_FRAME_MAX_BODY) {
++		BCM4773_ERR(hub, "SSP response too large: %u\n", len);
++		return;
++	}
++	if (hub->frame_count >= BCM4773_SSP_FRAME_QUEUE) {
++		if (hub->frame_count > 1)
++			memmove(hub->frames, hub->frames + 1,
++				(hub->frame_count - 1) * sizeof(*f));
++		hub->frame_count--;
++	}
++	f = &hub->frames[hub->frame_count++];
++	f->type = type;
++	f->options = options;
++	f->length = len;
++	if (len)
++		memcpy(f->body, body, len);
++}
++
++static void bcm4773_ssp_parse_frames(struct bcm4773_hub *hub)
++{
++	while (hub->ssp_stream_length >= 4) {
++		u8 *s = hub->ssp_stream;
++		u16 options = get_unaligned_le16(s);
++		u16 len = get_unaligned_le16(s + 2);
++		u8 type = options & 3;
++		size_t consume;
++
++		if (type == BCM4773_SSP_FRAME_RESP ||
++		    type == BCM4773_SSP_FRAME_DATA) {
++			if (len > BCM4773_SSP_STREAM_SIZE - 4) {
++				hub->ssp_stream_length = 0;
++				return;
++			}
++			if (hub->ssp_stream_length < 4 + len)
++				return;
++			if (type == BCM4773_SSP_FRAME_DATA)
++				bcm4773_ssp_parse_data(hub, s + 4, len);
++			else
++				bcm4773_queue_ssp_frame(hub, BCM4773_SSP_FRAME_RESP,
++							options, s + 4, len);
++			consume = 4 + len;
++		} else if (type == BCM4773_SSP_FRAME_REQ) {
++			bcm4773_queue_ssp_frame(hub, BCM4773_SSP_FRAME_REQ,
++						options, NULL, 0);
++			consume = 4;
++		} else {
++			hub->ssp_stream_length = 0;
++			return;
++		}
++		hub->ssp_stream_length -= consume;
++		if (hub->ssp_stream_length)
++			memmove(hub->ssp_stream, hub->ssp_stream + consume,
++				hub->ssp_stream_length);
++	}
++}
++
++static void bcm4773_ssp_stream_append(struct bcm4773_hub *hub,
++				      const u8 *data, size_t len)
++{
++	if (hub->ssp_stream_length + len > BCM4773_SSP_STREAM_SIZE) {
++		hub->ssp_stream_length = 0;
++		BCM4773_ERR(hub, "SSP stream overflow\n");
++		return;
++	}
++	if (len)
++		memcpy(hub->ssp_stream + hub->ssp_stream_length, data, len);
++	hub->ssp_stream_length += len;
++	bcm4773_ssp_parse_frames(hub);
++}
++
++static int bcm4773_rpc_header(const u8 *data, size_t len, size_t *used,
++			      u16 *id, u32 *record_len)
++{
++	size_t off = 0;
++	u8 value;
++
++	if (!len)
++		return -EPROTO;
++	value = data[off++];
++	if (value & BCM4773_RPC_EXT) {
++		if (off >= len)
++			return -EPROTO;
++		*id = ((value & ~BCM4773_RPC_EXT) << 8) | data[off++];
++	} else {
++		*id = value;
++	}
++	if (off >= len)
++		return -EPROTO;
++	value = data[off++];
++	if (value & BCM4773_RPC_EXT) {
++		if (off >= len)
++			return -EPROTO;
++		*record_len = ((value & ~BCM4773_RPC_EXT) << 8) | data[off++];
++	} else {
++		*record_len = value;
++	}
++	if (*record_len > len - off)
++		return -EPROTO;
++	*used = off + *record_len;
++	return 0;
++}
++
++static void bcm4773_rpc_feed(struct bcm4773_hub *hub, const u8 *payload,
++			     size_t len)
++{
++	while (len) {
++		size_t used, off;
++		u16 id;
++		u32 record_len;
++
++		if (bcm4773_rpc_header(payload, len, &used, &id, &record_len))
++			return;
++		off = used - record_len;
++		if (id == BCM4773_RPC_SSP_RESPONSE && record_len >= 2) {
++			u16 n = get_unaligned_le16(payload + off);
++
++			if (n > record_len - 2)
++				return;
++			bcm4773_ssp_stream_append(hub, payload + off + 2, n);
++		} else if (id == BCM4773_RPC_GET_VERSION && hub->version_active &&
++			   record_len >= 6 && payload[off] == 0x03) {
++			hub->rom_version = get_unaligned_le32(payload + off + 2);
++			hub->rom_version_valid = true;
++		}
++		payload += used;
++		len -= used;
++	}
++}
++
++struct bcm4773_rx_ack {
++	bool pending;
++	bool nack;
++	bool simple;
++	u8 seq;
++	u8 reliable_id;
++};
++
++static void bcm4773_queue_rx_ack(struct bcm4773_rx_ack *acks,
++				 unsigned int *count, u8 seq, u8 reliable_id,
++				 bool nack, bool simple)
++{
++	struct bcm4773_rx_ack *ack;
++
++	if (*count >= BCM4773_RX_ACK_QUEUE)
++		return;
++	ack = &acks[(*count)++];
++	ack->pending = true;
++	ack->nack = nack;
++	ack->simple = simple;
++	ack->seq = seq;
++	ack->reliable_id = reliable_id;
++}
++
++static void bcm4773_dispatch_packet(struct bcm4773_hub *hub, u8 seq,
++				    u16 flags, bool reliable_ack, u8 ack_id,
++				    bool reliable_nack, u8 nack_id,
++				    bool reliable_packet, u8 reliable_id,
++				    const u8 *payload, u16 len, u8 crc,
++				    struct bcm4773_rx_ack *acks,
++				    unsigned int *ack_count)
++{
++	bool process = true;
++
++	if (reliable_ack && hub->rpc_ack_pending_valid &&
++	    ack_id == hub->rpc_ack_id)
++		hub->rpc_ack_done = true;
++	if (reliable_nack && hub->rpc_ack_pending_valid &&
++	    nack_id == hub->rpc_ack_id)
++		hub->rpc_ack_retry = true;
++
++	if (reliable_packet) {
++		bool duplicate = hub->rx_reliable_valid &&
++				 reliable_id == hub->rx_reliable_id &&
++				 crc == hub->rx_reliable_crc &&
++				 len == hub->rx_reliable_length;
++		bool next = !hub->rx_reliable_valid && reliable_id == 1;
++
++		if (hub->rx_reliable_valid)
++			next = reliable_id == (u8)(hub->rx_reliable_id + 1);
++		if (duplicate || next) {
++			if (!duplicate) {
++				hub->rx_reliable_id = reliable_id;
++				hub->rx_reliable_crc = crc;
++				hub->rx_reliable_length = len;
++				hub->rx_reliable_valid = true;
++			}
++			bcm4773_queue_rx_ack(acks, ack_count, seq, reliable_id,
++					     false, false);
++			process = !duplicate;
++		} else {
++			bcm4773_queue_rx_ack(acks, ack_count, seq,
++					     hub->rx_reliable_id, true, false);
++			process = false;
++		}
++	}
++	if (!process)
++		return;
++
++	if (!reliable_packet && len) {
++		if (++hub->simple_ack_count > 200) {
++			bcm4773_queue_rx_ack(acks, ack_count, seq, 0, false, true);
++			hub->simple_ack_count = 0;
++		}
++	}
++
++	if (hub->sync_active && len >= 7 && payload[0] == 1 &&
++	    payload[1] == hub->sync_expected) {
++		hub->sync_sequence = payload[2] + 1;
++		hub->sync_rpc_sequence = payload[4] + 1;
++		hub->sync_done = true;
++	}
++	if (hub->version_active && len >= 14 && payload[0] == 0x03) {
++		hub->rom_version = get_unaligned_le32(payload + 2);
++		hub->rom_version_valid = true;
++	}
++	if (!(flags & BCM4773_TP_FLAG_INTERNAL))
++		bcm4773_rpc_feed(hub, payload, len);
++}
++
++static void bcm4773_parse_frame(struct bcm4773_hub *hub, const u8 *d,
++				size_t len, struct bcm4773_rx_ack *acks,
++				unsigned int *ack_count)
++{
++	u16 payload_len, flags, f;
++	bool reliable_ack = false, reliable_nack = false, reliable_packet = false;
++	u8 ack_id = 0, nack_id = 0, reliable_id = 0, crc;
++	size_t p = 3;
++	int bit;
++
++	if (len < 4)
++		return;
++	payload_len = d[1];
++	flags = d[2];
++	f = flags;
++
++	for (bit = 0; bit < 16 && f; bit++) {
++		u8 b;
++
++		if (!(f & BIT(bit)))
++			continue;
++		if (p >= len - 1)
++			return;
++		b = d[p++];
++		switch (bit) {
++		case 0:
++			break;
++		case 1:
++			reliable_packet = true;
++			reliable_id = b;
++			break;
++		case 2:
++			reliable_ack = true;
++			ack_id = b;
++			break;
++		case 3:
++			reliable_nack = true;
++			nack_id = b;
++			break;
++		case 4:
++		case 5:
++		case 8:
++		case 9:
++			break;
++		case 6:
++			payload_len |= b << 8;
++			break;
++		case 7:
++			flags = (flags & ~0x80) | (b << 8);
++			f |= b << 8;
++			break;
++		default:
++			return;
++		}
++		f &= ~BIT(bit);
++	}
++	if (f || payload_len > BCM4773_MAX_PACKET_PAYLOAD ||
++	    p + payload_len + 1 != len)
++		return;
++
++	crc = bcm4773_crc8_update(0, d + 1, p + payload_len - 1);
++	if (bcm4773_crc8_swap(crc) != d[p + payload_len])
++		return;
++	bcm4773_dispatch_packet(hub, d[0], flags, reliable_ack, ack_id,
++				reliable_nack, nack_id, reliable_packet, reliable_id, d + p,
++				payload_len, bcm4773_crc8_swap(crc), acks,
++				ack_count);
++}
++
++static size_t bcm4773_unstuff(struct bcm4773_hub *hub, const u8 *src,
++			      size_t len)
++{
++	size_t in = 0, out = 0;
++
++	while (in < len) {
++		u8 b = src[in++];
++
++		if (b == BCM4773_TP_ESC) {
++			if (in >= len)
++				return 0;
++			switch (src[in++]) {
++			case BCM4773_TP_ESC_ESC:
++				b = BCM4773_TP_ESC;
++				break;
++			case BCM4773_TP_ESC_XON:
++				b = BCM4773_TP_XON;
++				break;
++			case BCM4773_TP_ESC_XOFF:
++				b = BCM4773_TP_XOFF;
++				break;
++			default:
++				return 0;
++			}
++		}
++		if (out >= BCM4773_RX_FRAME_SIZE)
++			return 0;
++		hub->rx_frame[out++] = b;
++	}
++	return out;
++}
++
++static void bcm4773_parse_stream(struct bcm4773_hub *hub,
++				 struct bcm4773_rx_ack *acks,
++				 unsigned int *ack_count)
++{
++	while (hub->rx_stream_length >= 4) {
++		size_t start = 0, end, seg_len, frame_len;
++
++		while (start + 1 < hub->rx_stream_length &&
++		       !(hub->rx_stream[start] == BCM4773_TP_ESC &&
++			 hub->rx_stream[start + 1] == BCM4773_TP_SOP))
++			start++;
++		if (start + 1 >= hub->rx_stream_length) {
++			if (hub->rx_stream_length &&
++			    hub->rx_stream[hub->rx_stream_length - 1] == BCM4773_TP_ESC) {
++				hub->rx_stream[0] = BCM4773_TP_ESC;
++				hub->rx_stream_length = 1;
++			} else {
++				hub->rx_stream_length = 0;
++			}
++			return;
++		}
++		if (start) {
++			hub->rx_stream_length -= start;
++			memmove(hub->rx_stream, hub->rx_stream + start,
++				hub->rx_stream_length);
++		}
++
++		for (end = 2; end + 1 < hub->rx_stream_length; end++) {
++			if (hub->rx_stream[end] == BCM4773_TP_ESC &&
++			    hub->rx_stream[end + 1] == BCM4773_TP_EOP)
++				break;
++		}
++		if (end + 1 >= hub->rx_stream_length)
++			return;
++		seg_len = end + 2;
++		frame_len = bcm4773_unstuff(hub, hub->rx_stream + 2, end - 2);
++		if (frame_len)
++			bcm4773_parse_frame(hub, hub->rx_frame, frame_len, acks,
++					    ack_count);
++		hub->rx_stream_length -= seg_len;
++		if (hub->rx_stream_length)
++			memmove(hub->rx_stream, hub->rx_stream + seg_len,
++				hub->rx_stream_length);
++	}
++}
++
++int bcm4773_hub_pump(struct bcm4773_hub *hub)
++{
++	struct bcm4773_rx_ack acks[BCM4773_RX_ACK_QUEUE] = { };
++	unsigned int ack_count = 0;
++	unsigned int i;
++	int reads = 0, ret = 0;
++
++	if (hub->stopping || hub->suspended)
++		return 0;
++	mutex_lock(&hub->pump_lock);
++	while (reads++ < 64) {
++		int n = bcm4773_ssi_read(hub, hub->rx_chunk,
++					 BCM4773_SSI_MAX_RX_PAYLOAD);
++
++		if (n < 0) {
++			ret = n;
++			break;
++		}
++		if (!n)
++			break;
++		ret = bcm4773_rx_append(hub, hub->rx_chunk, n);
++		if (ret)
++			break;
++	}
++
++	mutex_lock(&hub->rx_lock);
++	bcm4773_parse_stream(hub, acks, &ack_count);
++	mutex_unlock(&hub->rx_lock);
++	for (i = 0; i < ack_count; i++) {
++		if (!acks[i].pending)
++			continue;
++		if (acks[i].simple) {
++			u8 field = acks[i].seq;
++
++			bcm4773_transport_send_fields(hub,
++				BCM4773_TP_FLAG_PACKET_ACK, &field, 1, NULL, 0);
++		} else if (acks[i].nack) {
++			u8 fields[2] = { acks[i].seq, acks[i].reliable_id };
++
++			bcm4773_transport_send_fields(hub,
++				BCM4773_TP_FLAG_PACKET_ACK |
++				BCM4773_TP_FLAG_RELIABLE_NACK,
++				fields, sizeof(fields), NULL, 0);
++		} else {
++			bcm4773_transport_send_ack(hub, acks[i].seq,
++						   acks[i].reliable_id);
++		}
++	}
++	mutex_unlock(&hub->pump_lock);
++	return ret;
++}
++
++static int bcm4773_hub_hello(struct bcm4773_hub *hub)
++{
++	int count = 0;
++	int ret;
++
++	gpiod_set_value_cansleep(hub->mcu_req, 1);
++	while ((ret = gpiod_get_value_cansleep(hub->mcu_resp)) == 0) {
++		if (count++ > 100) {
++			gpiod_set_value_cansleep(hub->mcu_req, 0);
++			return -ETIMEDOUT;
++		}
++		if (count <= 100)
++			udelay(1000);
++		else
++			msleep(1);
++		if (count % 20 == 0) {
++			gpiod_set_value_cansleep(hub->mcu_req, 0);
++			udelay(1000);
++			gpiod_set_value_cansleep(hub->mcu_req, 1);
++			udelay(1000);
++		}
++	}
++	if (ret < 0) {
++		gpiod_set_value_cansleep(hub->mcu_req, 0);
++		return ret;
++	}
++	return 0;
++}
++
++static int bcm4773_hub_autobaud(struct bcm4773_hub *hub)
++{
++	int ret;
++
++	memset(hub->ssi_tx, 0x80, 32);
++	memset(hub->ssi_rx, 0, 32);
++	mutex_lock(&hub->spi_lock);
++	ret = bcm4773_spi_xfer(hub, hub->ssi_tx, hub->ssi_rx, 32);
++	mutex_unlock(&hub->spi_lock);
++	return ret;
++}
++
++static int bcm4773_hub_power_cycle(struct bcm4773_hub *hub)
++{
++	int ret;
++
++	gpiod_set_value_cansleep(hub->mcu_req, 0);
++	gpiod_set_value_cansleep(hub->power, 0);
++	msleep(1000);
++	if (hub->vdd) {
++		ret = regulator_is_enabled(hub->vdd);
++		if (ret < 0)
++			return ret;
++		if (!ret) {
++			ret = regulator_enable(hub->vdd);
++			if (ret)
++				return ret;
++		}
++	}
++	gpiod_set_value_cansleep(hub->power, 1);
++	msleep(300);
++	gpiod_set_value_cansleep(hub->mcu_req, 1);
++	usleep_range(10000, 12000);
++
++	ret = bcm4773_hub_hello(hub);
++	if (ret) {
++		dev_warn(hub->dev, "bcm4773: MCU hello failed; trying raw autobaud\n");
++		gpiod_set_value_cansleep(hub->mcu_req, 1);
++		ret = bcm4773_hub_autobaud(hub);
++		if (ret)
++			return ret;
++	}
++
++	mutex_lock(&hub->spi_lock);
++	memset(hub->ssi_tx, 0, 8);
++	memset(hub->ssi_rx, 0, 8);
++	ret = bcm4773_spi_xfer(hub, hub->ssi_tx, hub->ssi_rx, 8);
++	mutex_unlock(&hub->spi_lock);
++	return ret;
++}
++
++static void bcm4773_reset_protocol(struct bcm4773_hub *hub)
++{
++	mutex_lock(&hub->tx_lock);
++	hub->sequence = 1;
++	hub->rpc_sequence = 0;
++	mutex_unlock(&hub->tx_lock);
++	mutex_lock(&hub->rx_lock);
++	hub->rx_stream_length = 0;
++	hub->ssp_stream_length = 0;
++	hub->frame_count = 0;
++	hub->rpc_ack_pending_valid = false;
++	hub->rpc_ack_done = false;
++	hub->rpc_ack_retry = false;
++	hub->simple_ack_count = 0;
++	hub->sync_active = false;
++	hub->sync_done = false;
++	hub->rx_reliable_valid = false;
++	hub->rx_reliable_id = 0;
++	hub->rx_reliable_crc = 0;
++	hub->rx_reliable_length = 0;
++	hub->version_active = false;
++	hub->rom_version_valid = false;
++	hub->timestamp_offset = 0;
++	hub->timestamp_offset_valid = false;
++	hub->ts_stacked_cnt = 0;
++	memset(hub->ts_index_buffer, 0, sizeof(hub->ts_index_buffer));
++	memset(hub->ts_index_cnt, 0, sizeof(hub->ts_index_cnt));
++	mutex_unlock(&hub->rx_lock);
++}
++
++static int bcm4773_validate_firmware(const u8 *fw, size_t len)
++{
++	size_t off = 0, records = 0;
++
++	if (!fw || len < 3)
++		return -EINVAL;
++	while (off < len) {
++		u8 type;
++		u16 record_len;
++
++		if (len - off < 3)
++			return -EPROTO;
++		type = fw[off];
++		record_len = get_unaligned_le16(fw + off + 1);
++		if (type != BCM4773_PATCH_RECORD_TYPE || record_len < 5 ||
++		    record_len > len - off - 3)
++			return -EPROTO;
++		if (record_len - 4 > BCM4773_FIRMWARE_MAX_DATA)
++			return -EPROTO;
++		off += 3 + record_len;
++		records++;
++	}
++	return records ? 0 : -EINVAL;
++}
++
++static int bcm4773_download_patch_locked(struct bcm4773_hub *hub,
++					 const u8 *fw, size_t fw_len)
++{
++	size_t off = 0;
++	int ret;
++
++	ret = bcm4773_validate_firmware(fw, fw_len);
++	if (ret)
++		return ret;
++	while (off < fw_len) {
++		u16 record_len = get_unaligned_le16(fw + off + 1);
++		u32 address = get_unaligned_le32(fw + off + 3);
++		const u8 *data = fw + off + 7;
++		size_t data_len = record_len - 4;
++
++		if (data_len > BCM4773_MAX_PACKET_PAYLOAD - 10)
++			return -E2BIG;
++		put_unaligned_le32(address, hub->tx_wrap);
++		put_unaligned_le16(data_len, hub->tx_wrap + 4);
++		memcpy(hub->tx_wrap + 6, data, data_len);
++		ret = bcm4773_rpc_call_locked(hub, BCM4773_RPC_MEM_WRITE,
++					      hub->tx_wrap, 6 + data_len, true,
++					      BCM4773_RPC_TIMEOUT_MS);
++		if (ret) {
++			BCM4773_ERR(hub, "patch write to %#x failed: %d\n",
++				    address, ret);
++			return ret;
++		}
++		off += 3 + record_len;
++	}
++	return 0;
++}
++
++int bcm4773_hub_boot(struct bcm4773_hub *hub, const u8 *firmware,
++		     size_t firmware_length)
++{
++	u8 kick[0x24];
++	u8 start_body[20] = { };
++	unsigned long deadline;
++	int ret;
++
++	hub->ready = false;
++	ret = bcm4773_validate_firmware(firmware, firmware_length);
++	if (ret) {
++		BCM4773_ERR(hub, "invalid firmware blob: %d\n", ret);
++		return ret;
++	}
++	mutex_lock(&hub->pump_lock);
++	ret = bcm4773_hub_power_cycle(hub);
++	if (!ret)
++		bcm4773_reset_protocol(hub);
++	mutex_unlock(&hub->pump_lock);
++	if (ret)
++		return ret;
++
++	memset(kick, 0x80, sizeof(kick));
++	ret = bcm4773_ssi_write_all(hub, kick, sizeof(kick));
++	if (ret)
++		return ret;
++	msleep(100);
++	ret = bcm4773_transport_sync_locked(hub, 1);
++	if (ret)
++		return ret;
++
++	mutex_lock(&hub->rx_lock);
++	hub->version_active = true;
++	hub->rom_version_valid = false;
++	mutex_unlock(&hub->rx_lock);
++	ret = bcm4773_rpc_call_locked(hub, BCM4773_RPC_GET_VERSION,
++				      NULL, 0, true, BCM4773_RPC_TIMEOUT_MS);
++	if (ret)
++		goto out;
++	deadline = jiffies + msecs_to_jiffies(300);
++	while (time_before(jiffies, deadline)) {
++		bool valid;
++
++		bcm4773_hub_pump(hub);
++		mutex_lock(&hub->rx_lock);
++		valid = hub->rom_version_valid;
++		mutex_unlock(&hub->rx_lock);
++		if (valid)
++			break;
++		msleep(10);
++	}
++	mutex_lock(&hub->rx_lock);
++	hub->version_active = false;
++	if (hub->rom_version_valid)
++		dev_info(hub->dev, "bcm4773: ROM ASIC version %#x\n",
++			 hub->rom_version);
++	else
++		dev_warn(hub->dev, "bcm4773: no ROM version packet\n");
++	mutex_unlock(&hub->rx_lock);
++
++	ret = bcm4773_download_patch_locked(hub, firmware, firmware_length);
++	if (ret)
++		goto out;
++	dev_info(hub->dev, "bcm4773: patch downloaded\n");
++	put_unaligned_le32(BCM4773_PATCH_ADDRESS, start_body);
++	ret = bcm4773_rpc_call_locked(hub, BCM4773_RPC_SERVICE_START,
++				      start_body, sizeof(start_body), false, 0);
++	if (ret)
++		goto out;
++	msleep(1500);
++	deadline = jiffies + msecs_to_jiffies(500);
++	while (time_before(jiffies, deadline)) {
++		bcm4773_hub_pump(hub);
++		msleep(10);
++	}
++out:
++	if (ret)
++		return ret;
++	ret = bcm4773_transport_sync_locked(hub, 2);
++	if (ret)
++		return ret;
++	hub->booted = true;
++	dev_info(hub->dev, "bcm4773: hub booted\n");
++	return 0;
++}
++
++void bcm4773_hub_shutdown(struct bcm4773_hub *hub)
++{
++	bool operational = hub->ready;
++
++	hub->ready = false;
++	if (hub->booted && operational && !hub->stopping && !hub->suspended)
++		bcm4773_ssp_command_locked(hub, BCM4773_SSP_AP_STATUS_SHUTDOWN, 0);
++	hub->booted = false;
++	gpiod_set_value_cansleep(hub->mcu_req, 0);
++	gpiod_set_value_cansleep(hub->power, 0);
++}
+diff --git a/drivers/iio/common/bcm4773/bcm4773_sensorhub.h b/drivers/iio/common/bcm4773/bcm4773_sensorhub.h
+new file mode 100644
+index 000000000..540eafb12
+--- /dev/null
++++ b/drivers/iio/common/bcm4773/bcm4773_sensorhub.h
+@@ -0,0 +1,246 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#ifndef BCM4773_SENSORHUB_H
++#define BCM4773_SENSORHUB_H
++
++#include <linux/firmware.h>
++#include <linux/gpio/consumer.h>
++#include <linux/iio/iio.h>
++#include <linux/mutex.h>
++#include <linux/regulator/consumer.h>
++#include <linux/spi/spi.h>
++#include <linux/types.h>
++#include <linux/workqueue.h>
++
++#define BCM4773_FIRMWARE_NAME		"bcm_sensorhub_a1.bin"
++#define BCM4773_PATCH_ADDRESS		0x00800161
++#define BCM4773_ROM_CHIP_ID		0x55
++#define BCM4773_PATCH_RECORD_TYPE	0xf1
++#define BCM4773_FIRMWARE_MAX_DATA	912
++
++#define BCM4773_SSI_FRAME_SIZE		8192
++#define BCM4773_SSI_CTRL_WRITE		0x58
++#define BCM4773_SSI_CTRL_READ		0x70
++#define BCM4773_SSI_TX_CTRL_LEN		5
++#define BCM4773_SSI_RX_CTRL_LEN		3
++#define BCM4773_SSI_MAX_TX_PAYLOAD	(BCM4773_SSI_FRAME_SIZE - BCM4773_SSI_TX_CTRL_LEN)
++#define BCM4773_SSI_MAX_RX_PAYLOAD	(BCM4773_SSI_FRAME_SIZE - BCM4773_SSI_RX_CTRL_LEN)
++#define BCM4773_SSI_MIN_FRAME		254
++#define BCM4773_SSI_TX_RETRIES		400
++
++#define BCM4773_TP_ESC			0xb0
++#define BCM4773_TP_SOP			0x00
++#define BCM4773_TP_EOP			0x01
++#define BCM4773_TP_ESC_ESC		0x03
++#define BCM4773_TP_ESC_XON		0x04
++#define BCM4773_TP_ESC_XOFF		0x05
++#define BCM4773_TP_XON			0x11
++#define BCM4773_TP_XOFF			0x13
++
++#define BCM4773_TP_FLAG_PACKET_ACK	BIT(0)
++#define BCM4773_TP_FLAG_RELIABLE	BIT(1)
++#define BCM4773_TP_FLAG_RELIABLE_ACK	BIT(2)
++#define BCM4773_TP_FLAG_RELIABLE_NACK	BIT(3)
++#define BCM4773_TP_FLAG_MSG_LOST	BIT(4)
++#define BCM4773_TP_FLAG_MSG_GARBAGE	BIT(5)
++#define BCM4773_TP_FLAG_LEN_HI		BIT(6)
++#define BCM4773_TP_FLAG_FLAGS_HI	BIT(7)
++#define BCM4773_TP_FLAG_INTERNAL	BIT(8)
++#define BCM4773_TP_FLAG_IGNORE_SEQID	BIT(9)
++#define BCM4773_TP_TYPE_SYNC		(BCM4773_TP_FLAG_INTERNAL | \
++					 BCM4773_TP_FLAG_IGNORE_SEQID)
++
++#define BCM4773_MAX_PACKET_PAYLOAD	2048
++#define BCM4773_MAX_FIELDS		16
++#define BCM4773_TX_FRAME_SIZE		(2 * (BCM4773_MAX_PACKET_PAYLOAD + 64) + 4)
++#define BCM4773_RX_FRAME_SIZE		(BCM4773_MAX_PACKET_PAYLOAD + 64)
++#define BCM4773_RX_BUFFER_SIZE		65536
++#define BCM4773_SSP_STREAM_SIZE		16384
++
++#define BCM4773_SYNC_RETRIES		6
++#define BCM4773_SYNC_TIMEOUT_MS		300
++#define BCM4773_RPC_TIMEOUT_MS		1000
++#define BCM4773_RPC_RETRIES		5
++#define BCM4773_SSP_TIMEOUT_MS		1000
++
++#define BCM4773_RPC_GET_VERSION		0x00
++#define BCM4773_RPC_MEM_WRITE		0x05
++#define BCM4773_RPC_SSP_REQUEST		0x20
++#define BCM4773_RPC_SSP_RESPONSE	0x21
++#define BCM4773_RPC_SERVICE_START	0x37
++#define BCM4773_RPC_EXT			0x80
++
++#define BCM4773_SSP_HEADER_SIZE		9
++#define BCM4773_SSP_OP_READ		0
++#define BCM4773_SSP_OP_WRITE		1
++#define BCM4773_SSP_WHOAMI		0x0f
++#define BCM4773_SSP_FIRMWARE_REV	0xf0
++#define BCM4773_SSP_SENSOR_SCANNING	0xf4
++#define BCM4773_SSP_AP_INFORMATION	0xb6
++#define BCM4773_SSP_SENSOR_FORMATION	0xf1
++#define BCM4773_SSP_GLASS_TYPE		0xec
++#define BCM4773_SSP_GET_ACCEL_RANGE	0xe1
++#define BCM4773_SSP_INST_SENSOR_ADD	0xa1
++#define BCM4773_SSP_INST_SENSOR_REMOVE	0xa2
++#define BCM4773_SSP_INST_CHANGE_DELAY	0xa4
++#define BCM4773_SSP_AP_STATUS_SHUTDOWN	0xd0
++#define BCM4773_SSP_AP_STATUS_RESUME	0xd3
++#define BCM4773_SSP_AP_STATUS_SUSPEND	0xd4
++
++#define BCM4773_SSP_FRAME_RESP		0
++#define BCM4773_SSP_FRAME_REQ		1
++#define BCM4773_SSP_FRAME_DATA		2
++
++#define BCM4773_RECORD_LOG		0x03
++#define BCM4773_RECORD_BYPASS_DATA	0x37
++#define BCM4773_RECORD_VDIS_DATA	0x38
++#define BCM4773_RECORD_TIMESTAMP_OFFSET	0xa8
++#define BCM4773_RECORD_TIME_SYNC	0x06
++#define BCM4773_RECORD_SENSOR_INIT_DONE	0x0a
++#define BCM4773_RECORD_RESET		0x07
++
++#define BCM4773_SENSOR_ACCELEROMETER	0
++#define BCM4773_SENSOR_GYROSCOPE	1
++#define BCM4773_SENSOR_MAX		51
++#define BCM4773_DEFAULT_ACCEL_PERIOD_MS	200
++#define BCM4773_DEFAULT_ACCEL_LATENCY_MS 0
++#define BCM4773_SPI_MAX_SPEED_HZ	12000000
++
++#define BCM4773_SSP_FRAME_QUEUE		16
++#define BCM4773_RX_ACK_QUEUE		32
++#define BCM4773_SSP_FRAME_MAX_BODY	1024
++#define BCM4773_TIMESTAMP_RING_SIZE	1000
++
++struct bcm4773_ssp_frame {
++	u8 type;
++	u16 options;
++	u16 length;
++	u8 body[BCM4773_SSP_FRAME_MAX_BODY];
++};
++
++struct bcm4773_hub;
++
++struct bcm4773_lsm6dso {
++	struct bcm4773_hub *hub;
++	struct iio_dev *indio_dev;
++	struct iio_mount_matrix mount_matrix;
++	struct mutex lock;
++	struct mutex config_lock;
++	s16 axes[3];
++	u32 period_ms;
++	u32 latency_ms;
++	bool present;
++	bool enabled;
++	bool active;
++	bool buffer_enabled;
++};
++
++struct bcm4773_hub {
++	struct spi_device *spi;
++	struct device *dev;
++	struct gpio_desc *power;
++	struct gpio_desc *mcu_req;
++	struct gpio_desc *mcu_resp;
++	struct gpio_desc *ap_sleep;
++	struct regulator *vdd;
++	int host_irq;
++	int hub_irq;
++	bool host_irq_requested;
++	bool hub_irq_requested;
++
++	struct mutex command_lock;
++	struct mutex tx_lock;
++	struct mutex spi_lock;
++	struct mutex pump_lock;
++	struct mutex rx_lock;
++
++	struct work_struct irq_work;
++	struct delayed_work poll_work;
++	struct delayed_work reset_work;
++	bool stopping;
++	bool suspended;
++	bool booted;
++	bool ready;
++	unsigned int reset_count;
++
++	u8 *ssi_tx;
++	u8 *ssi_rx;
++	u8 *tx_payload;
++	u8 *tx_wrap;
++	u8 *tx_frame;
++	u8 *rx_frame;
++	u8 *rx_chunk;
++	u8 *rx_stream;
++	size_t rx_stream_length;
++	u8 *ssp_stream;
++	size_t ssp_stream_length;
++
++	u8 sequence;
++	u8 rpc_sequence;
++	bool rpc_ack_pending_valid;
++	bool rpc_ack_done;
++	bool rpc_ack_retry;
++	u8 rpc_ack_id;
++	u32 simple_ack_count;
++	bool sync_active;
++	bool sync_done;
++	u8 sync_expected;
++	u8 sync_sequence;
++	u8 sync_rpc_sequence;
++	u8 rx_reliable_id;
++	u8 rx_reliable_crc;
++	u16 rx_reliable_length;
++	bool rx_reliable_valid;
++	bool version_active;
++	bool rom_version_valid;
++	u32 rom_version;
++
++	struct bcm4773_ssp_frame frames[BCM4773_SSP_FRAME_QUEUE];
++	unsigned int frame_count;
++
++	u64 sensor_mask;
++	u32 firmware_revision;
++	u8 chip_id;
++	u32 ap_type;
++	u32 ap_rev;
++	u32 accel_position;
++	u32 mag_position;
++	u32 glass_type;
++	u32 accel_range_g;
++
++	s64 timestamp_offset;
++	bool timestamp_offset_valid;
++	u64 ts_index_buffer[BCM4773_TIMESTAMP_RING_SIZE];
++	u8 ts_index_cnt[BCM4773_TIMESTAMP_RING_SIZE];
++	u32 ts_stacked_cnt;
++	u32 gyro_period_ms;
++
++	struct bcm4773_lsm6dso lsm6dso;
++};
++
++int bcm4773_hub_pump(struct bcm4773_hub *hub);
++void bcm4773_hub_timestamp_tick(struct bcm4773_hub *hub);
++/* command_lock must be held by the caller. */
++int bcm4773_hub_boot(struct bcm4773_hub *hub, const u8 *firmware,
++		     size_t firmware_length);
++void bcm4773_hub_shutdown(struct bcm4773_hub *hub);
++int bcm4773_hub_init_sensors(struct bcm4773_hub *hub);
++
++/* The _locked SSP variants require command_lock to be held. */
++ssize_t bcm4773_ssp_read(struct bcm4773_hub *hub, u8 cmd, u16 length,
++			 u8 *resp, size_t resp_len);
++ssize_t bcm4773_ssp_read_locked(struct bcm4773_hub *hub, u8 cmd, u16 length,
++				u8 *resp, size_t resp_len);
++int bcm4773_ssp_write(struct bcm4773_hub *hub, u8 cmd,
++		      const u8 *payload, size_t payload_length);
++int bcm4773_ssp_write_locked(struct bcm4773_hub *hub, u8 cmd,
++			     const u8 *payload, size_t payload_length);
++int bcm4773_ssp_command(struct bcm4773_hub *hub, u8 cmd, u32 arg);
++int bcm4773_ssp_command_locked(struct bcm4773_hub *hub, u8 cmd, u32 arg);
++
++int bcm4773_lsm6dso_register(struct bcm4773_hub *hub);
++/* config_lock and command_lock must be held by the caller. */
++int bcm4773_lsm6dso_restore(struct bcm4773_lsm6dso *sensor);
++void bcm4773_lsm6dso_sample(struct bcm4773_lsm6dso *sensor, const u8 *data,
++			    size_t length, u64 timestamp);
++
++#endif
+diff --git a/include/dt-bindings/clock/exynos9820.h b/include/dt-bindings/clock/exynos9820.h
+index 29f4f42b1..96fa70a6d 100644
+--- a/include/dt-bindings/clock/exynos9820.h
++++ b/include/dt-bindings/clock/exynos9820.h
+@@ -134,7 +134,11 @@
+ #define CLK_DOUT_PERIC1_UART_BT			3
+ #define CLK_GOUT_PERIC1_UART_BT_IPCLK		4
+ #define CLK_GOUT_PERIC1_UART_BT_PCLK		5
+-#define CLK_NR_PERIC1				6
++#define CLK_MOUT_PERIC1_USI16_USI_USER		6
++#define CLK_DOUT_PERIC1_USI16_USI			7
++#define CLK_GOUT_PERIC1_USI16_USI_IPCLK		8
++#define CLK_GOUT_PERIC1_USI16_USI_PCLK		9
++#define CLK_NR_PERIC1				10
+ 
+ /* CMU_FSYS0A */
+ #define CLK_MOUT_FSYS0A_BUS_USER				1

@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry the touchscreen if it did not start
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/touch-check
+
+[Install]
+WantedBy=multi-user.target

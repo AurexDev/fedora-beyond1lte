@@ -49,10 +49,11 @@ KERNEL_ARTIFACT="$BUILD/kernel-artifact"
 KERNEL_CONFIG="$KERNEL_OUTPUT/.config"
 KERNEL_PATCH_DIR="$PROJECT_DIR/patches/kernel"
 UEFI_REPO="https://github.com/AurexDev/uefi-beyond1lte.git"
-UEFI_REV="${UEFI_REV:-5dd75a27048cd5b03fb2f0b41e5af06bd43fa98e}"
+UEFI_REV="${UEFI_REV:-8a2741bae5ed30af89421e1426cfef162e1e0411}"
 UEFI_SOURCE="$BUILD/uefi-source"
 UEFI_WORK="$BUILD/uefi-work"
 UEFI_OUTPUT="$BUILD/uefi-output"
+UEFI_PATCH_DIR="$PROJECT_DIR/patches/uefi"
 UEFI_IMAGE="$OUT/Mu-beyond1lte.img"
 UEFI_DTB="$OUT/beyond1lte.dtb"
 
@@ -68,10 +69,10 @@ require_commands() {
     done
 }
 
+
 prepare_source() {
     local repo="$1" rev="$2" dest="$3" patch_dir="$4"
     local stamp="$dest.stamp" want patch
-    local snapshot="" path old_hash old_mtime
     local -a patches
 
     shopt -s nullglob
@@ -88,20 +89,6 @@ prepare_source() {
     if [[ -d "$dest/.git" && -f "$stamp" && "$(<"$stamp")" == "$want" ]]; then
         echo "==> $(basename "$dest") is up to date, leaving it untouched"
         return 0
-    fi
-
-    # Snapshot hashes and timestamps before resetting the source tree.
-    if [[ -d "$dest/.git" ]]; then
-        snapshot="$(mktemp "$BUILD/source-mtimes.XXXXXX")"
-
-        while IFS= read -r -d '' path; do
-            [[ -f "$dest/$path" && ! -L "$dest/$path" ]] || continue
-
-            printf '%s\0%s\0%s\0' \
-                "$path" \
-                "$(git -C "$dest" hash-object -- "$path")" \
-                "$(stat -c '%y' -- "$dest/$path")" >> "$snapshot"
-        done < <(git -C "$dest" ls-files -z)
     fi
 
     if [[ ! -d "$dest/.git" ]]; then
@@ -124,22 +111,6 @@ prepare_source() {
             exit 1
         }
     done
-
-    # Restore timestamps for files whose contents did not change.
-    if [[ -n "$snapshot" ]]; then
-        while IFS= read -r -d '' path &&
-              IFS= read -r -d '' old_hash &&
-              IFS= read -r -d '' old_mtime; do
-
-            [[ -f "$dest/$path" && ! -L "$dest/$path" ]] || continue
-
-            if [[ "$(git -C "$dest" hash-object -- "$path")" == "$old_hash" ]]; then
-                touch -d "$old_mtime" -- "$dest/$path"
-            fi
-        done < "$snapshot"
-
-        rm -f "$snapshot"
-    fi
 
     printf '%s\n' "$want" > "$stamp"
 }
@@ -298,6 +269,17 @@ build_uefi() {
     git -C "$UEFI_SOURCE" reset --hard FETCH_HEAD
     git -C "$UEFI_SOURCE" clean -fdq
     git -C "$UEFI_SOURCE" submodule update --init --recursive
+
+    shopt -s nullglob
+    local -a uefi_patches=("$UEFI_PATCH_DIR"/*.patch)
+    shopt -u nullglob
+    for patch in "${uefi_patches[@]}"; do
+        echo "==> Applying UEFI patch $(basename "$patch")"
+        git -C "$UEFI_SOURCE" apply "$patch" || {
+            echo "Cannot apply UEFI patch $patch" >&2
+            exit 1
+        }
+    done
 
     if [[ ! -x "$UEFI_SOURCE/build.sh" ]]; then
         echo "Mu-Silicium build.sh is missing or not executable." >&2
@@ -505,6 +487,18 @@ build_rootfs() {
 chown root:root "$rootfs"
     fi
 
+    local sensorhub_fw="$PROJECT_DIR/firmware/bcm_sensorhub_a1.bin"
+    if [[ -f "$sensorhub_fw" ]]; then
+        echo "==> Installing BCM4773 sensor hub firmware"
+        install -d "$rootfs/lib/firmware"
+        install -m 0644 "$sensorhub_fw" "$rootfs/lib/firmware/bcm_sensorhub_a1.bin"
+    else
+        echo "WARNING: BCM4773 sensor hub firmware not found at $sensorhub_fw" >&2
+        echo "Sensors will not work until the firmware is extracted." >&2
+        echo "Extract it with:" >&2
+        echo "  $PROJECT_DIR/extract-bcm4773-firmware.sh <samsung-stock-kernel-source-dir>" >&2
+    fi
+
     echo "==> Installing custom kernel $kernel_release into ESP and rootfs"
     install -d "$rootfs/boot" "$rootfs/lib/modules" "$esp/dtbs"
     install -m 0644 "$kernel_release_dir/boot/vmlinuz" "$esp/vmlinuz"
@@ -593,7 +587,9 @@ EOF_PHOSH
         phosh.service \
         s10-firmware.service \
         chronyd.service \
-        bluetooth.service
+        bluetooth.service \
+        iio-sensor-proxy.service \
+        s10-touch-check.service
 
     ln -sf /usr/share/zoneinfo/Etc/UTC "$rootfs/etc/localtime"
 
@@ -803,10 +799,8 @@ fix_permissions() {
 cleanup() {
     local status=$?
 
-    # Prevent recursive cleanup.
     trap - EXIT INT TERM
 
-    # Unmount any remaining rootfs mounts.
     if [[ -d "$PROJECT_DIR/rootfs" ]]; then
         local target
         for target in run dev sys proc; do
@@ -819,7 +813,6 @@ cleanup() {
         done
     fi
 
-    # Restore ownership even when the build fails or is interrupted.
     fix_permissions || {
         echo "WARNING: Failed to restore ownership" >&2
         status=1

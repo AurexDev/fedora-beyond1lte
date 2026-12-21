@@ -4,10 +4,12 @@ An experimental Fedora ARM64 port for beyond1lte, using a close-to-mainline kern
 
 ## Requirements
 - An unlocked Samsung Galaxy S10 (G973F)
+- Extracted stock 4.14 samsung kernel
 - A Linux machine, with dnf5, an aarch64 toolchain, and root access.
 
 ## Building
 ```bash
+./extract-bcm4773-firmware.sh path/to/stock/kernel # extract required firmware
 sudo ./build.sh # add rootfs|kernel|uefi|all to build specific components
 ```
 
@@ -41,16 +43,22 @@ sudo passwd user
 - GPU acceleration (With some visual artifacts)
 - Bluetooth
 - Haptics
+- Sensor hub
+- Accelerometer
 
 ## What does not work
 - SELinux (enforcing=0)
 - Front & back camera
-- Sensors
 - Mobile data & calling
+- Audio
+- NFC
+- Fingerprint sensor
 
 # Notes
-- Bluetooth audio may be silent, use the fix-role-volume helper to fix this.
+- Bluetooth audio may be silent after pairing, use the fix-role-volume helper to fix this.
+- SSH is on by default, run `sudo systemctl disable --now sshd.service && sudo systemctl disable --now sshd.socket` to disable it.
 
 ## License
 - This project and the Linux kernel are licensed under the GPL-2.0-only license.
 - Mu-Silicium is licensed under BSD-2-Clause, with drivers under GPLDrivers licensed under GPL-2.0-or-later.
+- Samsung firmware is proprietary and is not distributed in this project.

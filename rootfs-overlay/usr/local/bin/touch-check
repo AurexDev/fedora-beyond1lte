@@ -1,0 +1,14 @@
+#!/bin/sh
+modprobe s6sy761
+for try in 1 2 3 4 5 6; do
+    sleep 5
+    for d in /sys/bus/i2c/devices/*-0048; do
+        [ -d "$d/input" ] && { echo "touch ok (check $try)"; exit 0; }
+        id=${d##*/}
+        echo "touch missing, retry $try"
+        echo "$id" > /sys/bus/i2c/drivers/s6sy761/unbind 2>/dev/null
+        echo "$id" > /sys/bus/i2c/drivers/s6sy761/bind
+    done
+done
+echo "touch still missing"
+exit 1

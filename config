@@ -6407,6 +6407,12 @@ CONFIG_EXYNOS_ADC=y
 # end of SSP Sensor Common
 
 #
+# BCM4773 Sensor Hub
+#
+CONFIG_IIO_BCM4773_SENSORHUB=m
+# end of BCM4773 Sensor Hub
+
+#
 # Digital to analog converters
 #
 # CONFIG_AD3530R is not set
