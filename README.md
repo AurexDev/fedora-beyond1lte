@@ -49,5 +49,5 @@ sudo passwd user
 - Bluetooth
 
 ## License
-- This project, the Linux kernel, all licensed under the GPL-2.0-only license.
+- This project and the Linux kernel are licensed under the GPL-2.0-only license.
 - Mu-Silicium is licensed under BSD-2-Clause, with drivers under GPLDrivers licensed under GPL-2.0-or-later.
