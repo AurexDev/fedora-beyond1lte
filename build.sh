@@ -592,7 +592,8 @@ EOF_PHOSH
         NetworkManager.service \
         phosh.service \
         s10-firmware.service \
-        chronyd.service
+        chronyd.service \
+        bluetooth.service
 
     ln -sf /usr/share/zoneinfo/Etc/UTC "$rootfs/etc/localtime"
 

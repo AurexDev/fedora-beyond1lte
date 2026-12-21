@@ -4,6 +4,7 @@ set -euo pipefail
 VENDOR=/dev/disk/by-partlabel/vendor
 DEST=/lib/firmware/brcm/s10
 NVRAM="${NVRAM:-nvram.txt_CS01_semco_b1}"
+BTFW="${BTFW:-bcm4375B1_semco.hcd}"
 
 [[ -b "$VENDOR" ]] || {
     echo "Samsung vendor partition not found" >&2
@@ -20,7 +21,8 @@ mkdir -p "$DEST"
 for file in \
     bcmdhd_sta.bin_b1 \
     bcmdhd_clm.blob \
-    "$NVRAM"; do
+    "$NVRAM" \
+    "$BTFW"; do
 
     [[ -f "$TMP/firmware/$file" ]] || {
         echo "Missing vendor firmware: $file" >&2
@@ -37,5 +39,6 @@ trap - EXIT
 ln -sfn s10/bcmdhd_sta.bin_b1 /lib/firmware/brcm/brcmfmac4375-pcie.bin
 ln -sfn s10/bcmdhd_clm.blob /lib/firmware/brcm/brcmfmac4375-pcie.clm_blob
 ln -sfn "s10/$NVRAM" /lib/firmware/brcm/brcmfmac4375-pcie.txt
+ln -sfn "s10/$BTFW" /lib/firmware/brcm/BCM4362A2.hcd
 
 modprobe brcmfmac roamoff=1

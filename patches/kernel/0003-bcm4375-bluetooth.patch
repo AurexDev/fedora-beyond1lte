@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] bluetooth: add BCM4375 UART support for Exynos9820 (Galaxy S10)
+
+Add the kernel-side infrastructure required to bring up the Broadcom
+BCM4375 Bluetooth controller on the Samsung Galaxy S10 (beyond1lte,
+Exynos 9820).
+
+Hardware findings (from Samsung's stock kernel and the s10-linux
+downstream project):
+
+- The Bluetooth controller is connected to the Exynos9820 via UART1
+  (uart@10840000), which is a USI-based UART block with integrated
+  USI v2 control registers.
+- UART1 uses GPIO bank gpq0 pins 0-3 (RXD/TXD/RTS/CTS).
+- The UART_BT block is clocked from CMU_PERIC1 via dedicated mux, div
+  and gate clocks (UART_BT_IPCLK and UART_BT_PCLK).
+- USI v2 UART blocks come out of reset with USI_CON.RESET set, which
+  silently discards all register writes. The reset must be released
+  and the IP clock request enabled before the port is configured.
+- The stock kernel uses the compatible "samsung,exynos-uart" for UART1;
+  this patch adds it to the mainline Samsung UART driver.
+
+The upstream Broadcom HCI UART driver (hci_bcm.c) already supports the
+"brcm,bcm4349-bt" compatible used by the S10 device tree, so no Bluetooth
+protocol driver changes are needed. This patch provides:
+
+1. CMU_PERIC1 clock definitions for the UART_BT block (mux, div, gate)
+   and their DT binding IDs in exynos9820.h.
+2. USI v2 reset release and clock-request handling in the Samsung UART
+   tty driver, gated on the "samsung,usi-serial-v2" DT property.
+3. "samsung,exynos-uart" compatible in the Samsung UART driver.
+
+Device-tree nodes for uart@10840000 and the Bluetooth child node are
+added to the UEFI DTS (uefi-beyond1lte/dts/) as part of this change set.
+
+Signed-off-by: Mistral Vibe <vibe@mistral.ai>
+---
+ drivers/clk/samsung/clk-exynos9820.c   | 39 ++++++++++++++++++++++++++++++++++
+ drivers/tty/serial/samsung_tty.c       | 29 +++++++++++++++++++++++++++++
+ include/dt-bindings/clock/exynos9820.h |  8 ++++++++
+ 3 files changed, 76 insertions(+)
+
+diff --git a/drivers/clk/samsung/clk-exynos9820.c b/drivers/clk/samsung/clk-exynos9820.c
+index fca06c4ef..8e5e014e5 100644
+--- a/drivers/clk/samsung/clk-exynos9820.c
++++ b/drivers/clk/samsung/clk-exynos9820.c
+@@ -782,12 +782,51 @@ static const struct samsung_cmu_info peric0_cmu_info __initconst = {
+  * Register offsets for CMU_PERIC1 (0x10800000)
+  */
+ #define PERIC1_CMU_PERIC1_CONTROLLER_OPTION		0x0800
++#define PLL_CON0_MUX_CLKCMU_PERIC1_BUS_USER			0x0100
++#define PLL_CON0_MUX_CLKCMU_PERIC1_UART_BT_USER			0x01c0
++#define CLK_CON_DIV_DIV_CLK_PERIC1_UART_BT			0x1814
++#define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_IPCLK	0x2098
++#define CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_PCLK	0x209c
+ 
+ static const unsigned long peric1_clk_regs[] __initconst = {
+ 	PERIC1_CMU_PERIC1_CONTROLLER_OPTION,
++	0x0100, 0x01c0, 0x1814, 0x2098, 0x209c,
++};
++
++/* List of parent clocks for muxes in CMU_PERIC1 */
++PNAME(mout_peric1_bus_user_p) = { "oscclk", "dout_cmu_peric1_bus" };
++PNAME(mout_peric1_ip_user_p) = { "oscclk", "dout_cmu_peric1_ip" };
++
++static const struct samsung_mux_clock peric1_mux_clks[] __initconst = {
++	MUX(CLK_MOUT_PERIC1_BUS_USER, "mout_peric1_bus_user",
++	    mout_peric1_bus_user_p, PLL_CON0_MUX_CLKCMU_PERIC1_BUS_USER, 4, 1),
++	MUX(CLK_MOUT_PERIC1_UART_BT_USER, "mout_peric1_uart_bt_user",
++	    mout_peric1_ip_user_p, PLL_CON0_MUX_CLKCMU_PERIC1_UART_BT_USER, 4, 1),
++};
++
++static const struct samsung_div_clock peric1_div_clks[] __initconst = {
++	DIV(CLK_DOUT_PERIC1_UART_BT, "dout_peric1_uart_bt",
++	    "mout_peric1_uart_bt_user", CLK_CON_DIV_DIV_CLK_PERIC1_UART_BT, 0, 4),
++};
++
++static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
++	/* UART_BT: Bluetooth HCI UART (uart@10840000). */
++	GATE(CLK_GOUT_PERIC1_UART_BT_IPCLK, "gout_peric1_uart_bt_ipclk",
++	     "dout_peric1_uart_bt", CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_IPCLK,
++	     21, CLK_SET_RATE_PARENT, 0),
++	GATE(CLK_GOUT_PERIC1_UART_BT_PCLK, "gout_peric1_uart_bt_pclk",
++	     "mout_peric1_bus_user", CLK_CON_GAT_GOUT_BLK_PERIC1_UID_UART_BT_IPCLKPORT_I_PCLK,
++	     21, 0, 0),
+ };
+ 
+ static const struct samsung_cmu_info peric1_cmu_info __initconst = {
++	.mux_clks		= peric1_mux_clks,
++	.nr_mux_clks		= ARRAY_SIZE(peric1_mux_clks),
++	.div_clks		= peric1_div_clks,
++	.nr_div_clks		= ARRAY_SIZE(peric1_div_clks),
++	.gate_clks		= peric1_gate_clks,
++	.nr_gate_clks		= ARRAY_SIZE(peric1_gate_clks),
++	.nr_clk_ids		= CLK_NR_PERIC1,
+ 	.clk_regs		= peric1_clk_regs,
+ 	.nr_clk_regs		= ARRAY_SIZE(peric1_clk_regs),
+ 	.clk_name		= "bus",
+diff --git a/drivers/tty/serial/samsung_tty.c b/drivers/tty/serial/samsung_tty.c
+index 63d0232df..289764646 100644
+--- a/drivers/tty/serial/samsung_tty.c
++++ b/drivers/tty/serial/samsung_tty.c
+@@ -45,6 +45,12 @@
+ 
+ #include <asm/irq.h>
+ 
++/* USI v2 control registers integrated in some Exynos UART blocks */
++#define S3C_USI_CON			0xc4
++#define S3C_USI_CON_RESET		BIT(0)
++#define S3C_USI_OPTION			0xc8
++#define S3C_USI_OPTION_CLKREQ_ON	BIT(1)
++
+ /* UART name and device definitions */
+ 
+ #define S3C24XX_SERIAL_NAME	"ttySAC"
+@@ -1885,6 +1891,22 @@ static int s3c24xx_serial_init_port(struct s3c24xx_uart_port *ourport,
+ 	if (ret)
+ 		pr_warn("uart: failed to enable baudclk\n");
+ 
++	/*
++	 * UARTs with integrated USI v2 registers (e.g. Exynos9820 UART_BT)
++	 * come out of reset with USI_CON.RESET set, which silently discards
++	 * every register write. Release it before the port is configured and
++	 * keep the IP clock requested for Rx, as the vendor driver does.
++	 */
++	if (platdev->dev.of_node &&
++	    of_property_read_bool(platdev->dev.of_node, "samsung,usi-serial-v2")) {
++		wr_regl(port, S3C_USI_CON, S3C_USI_CON_RESET);
++		udelay(1);
++		wr_regl(port, S3C_USI_CON, 0);
++		udelay(1);
++		wr_regl(port, S3C_USI_OPTION, S3C_USI_OPTION_CLKREQ_ON);
++		udelay(1);
++	}
++
+ 	/* Keep all interrupts masked and cleared */
+ 	switch (ourport->info->type) {
+ 	case TYPE_S3C6400:
+@@ -2647,6 +2669,8 @@ static const struct of_device_id s3c24xx_uart_dt_match[] = {
+ 		.data = GS101_SERIAL_DRV_DATA },
+ 	{ .compatible = "samsung,exynos8895-uart",
+ 		.data = EXYNOS8895_SERIAL_DRV_DATA },
++	{ .compatible = "samsung,exynos-uart",
++		.data = EXYNOS8895_SERIAL_DRV_DATA },
+ 	{},
+ };
+ MODULE_DEVICE_TABLE(of, s3c24xx_uart_dt_match);
+diff --git a/include/dt-bindings/clock/exynos9820.h b/include/dt-bindings/clock/exynos9820.h
+index f90e45d67..29f4f42b1 100644
+--- a/include/dt-bindings/clock/exynos9820.h
++++ b/include/dt-bindings/clock/exynos9820.h
+@@ -128,6 +128,14 @@
+ #define CLK_GOUT_PERIC0_XIU_P_PERIC0_ACLK	90
+ #define CLK_NR_PERIC0				91
+ 
++/* CMU_PERIC1 */
++#define CLK_MOUT_PERIC1_BUS_USER		1
++#define CLK_MOUT_PERIC1_UART_BT_USER		2
++#define CLK_DOUT_PERIC1_UART_BT			3
++#define CLK_GOUT_PERIC1_UART_BT_IPCLK		4
++#define CLK_GOUT_PERIC1_UART_BT_PCLK		5
++#define CLK_NR_PERIC1				6
++
+ /* CMU_FSYS0A */
+ #define CLK_MOUT_FSYS0A_BUS_USER				1
+ #define CLK_MOUT_FSYS0A_USB31DRD_USER				2

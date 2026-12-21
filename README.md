@@ -39,6 +39,7 @@ sudo passwd user
 - Brightness
 - Wi-Fi
 - GPU acceleration (With some visual artifacts)
+- Bluetooth
 - Haptics
 
 ## What does not work
@@ -46,7 +47,9 @@ sudo passwd user
 - Front & back camera
 - Sensors
 - Mobile data & calling
-- Bluetooth
+
+# Notes
+- Bluetooth audio may be silent, use the fix-role-volume helper to fix this.
 
 ## License
 - This project and the Linux kernel are licensed under the GPL-2.0-only license.

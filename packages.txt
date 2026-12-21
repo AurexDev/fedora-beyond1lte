@@ -54,6 +54,15 @@ pipewire
 pipewire-pulseaudio
 wireplumber
 alsa-utils
+pavucontrol
+pulseaudio-utils
+pipewire-utils
+
+# Bluetooth
+bluez
+bluez-libs
+bluez-obexd
+blueman
 
 # Desktop and system services
 polkit
