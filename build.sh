@@ -589,7 +589,12 @@ EOF_PHOSH
         chronyd.service \
         bluetooth.service \
         iio-sensor-proxy.service \
-        s10-touch-check.service
+        s10-touch-check.service \
+        waydroid-container.service
+
+    chroot "$rootfs" /usr/bin/systemctl disable \
+        sshd.service \
+        sshd.socket
 
     ln -sf /usr/share/zoneinfo/Etc/UTC "$rootfs/etc/localtime"
 

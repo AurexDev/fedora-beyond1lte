@@ -82,11 +82,16 @@ moby-engine
 containerd
 fuse-overlayfs
 
+# Waydroid
+lxc
+waydroid
+
 # Firewall & network utilities
 nftables
 iptables-nft
 openssh-clients
 curl
+dnsmasq
 
 # PAM / logind session support
 systemd-pam

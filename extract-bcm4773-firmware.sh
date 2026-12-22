@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 OUTPUT_DIR="$PROJECT_DIR/firmware"
 OUTPUT_FILE="$OUTPUT_DIR/bcm_sensorhub_a1.bin"
 
@@ -11,14 +11,22 @@ if (($# != 1)); then
 fi
 
 KERNEL_SRC="$1"
+if [[ -f "$1" && ( "$1" == *.zip || "$1" == *.tar.gz ) ]]; then
+    TMP="$(mktemp -d)"
+    trap 'rm -rf "$TMP"' EXIT
+    if [[ "$1" == *.zip ]]; then
+        unzip -p "$1" Kernel.tar.gz
+    else
+        cat "$1"
+    fi | tar -xzf - -C "$TMP" --wildcards '*drivers/sensorhub/brcm/bbdpl/*'
+    KERNEL_SRC="$TMP"
+fi
+
 SOURCE=""
 if [[ -f "$KERNEL_SRC" && "$KERNEL_SRC" == *.bin ]]; then
     SOURCE="$KERNEL_SRC"
-    KERNEL_SRC="$(cd -- "$(dirname -- "$KERNEL_SRC")" && pwd)"
-elif [[ -d "$KERNEL_SRC" ]]; then
-    KERNEL_SRC="$(cd -- "$KERNEL_SRC" && pwd)"
-else
-    echo "Error: kernel source directory or .bin file not found: $KERNEL_SRC" >&2
+elif [[ ! -d "$KERNEL_SRC" ]]; then
+    echo "Error: not a directory, .bin, .zip or .tar.gz: $KERNEL_SRC" >&2
     exit 1
 fi
 

@@ -45,6 +45,7 @@ sudo passwd user
 - Haptics
 - Sensor hub
 - Accelerometer
+- Waydroid
 
 ## What does not work
 - SELinux (enforcing=0)
@@ -56,7 +57,8 @@ sudo passwd user
 
 # Notes
 - Bluetooth audio may be silent after pairing, use the fix-role-volume helper to fix this.
-- SSH is on by default, run `sudo systemctl disable --now sshd.service && sudo systemctl disable --now sshd.socket` to disable it.
+- SSH is off by default, run `sudo systemctl enable --now sshd.service && sudo systemctl enable --now sshd.socket` to enable it.
+- To disable Wi-Fi power saving use: `printf '[connection]\nwifi.powersave=2\n' | sudo tee /etc/NetworkManager/conf.d/wifi-powersave.conf && sudo systemctl restart NetworkManager`
 
 ## License
 - This project and the Linux kernel are licensed under the GPL-2.0-only license.
